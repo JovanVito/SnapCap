@@ -1,5 +1,7 @@
 {
   "rewrites": [
+    { "source": "/api/rooms/:roomId/:action", "destination": "/api/room-route?roomId=:roomId&action=:action" },
+    { "source": "/api/rooms/:roomId", "destination": "/api/room-route?roomId=:roomId" },
     { "source": "/room/:roomId", "destination": "/" }
   ],
   "crons": [
