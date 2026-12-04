@@ -34,3 +34,4 @@
 .live-effects[data-effect="none"]{display:none}
 @media(max-width:900px){.edit-panel .effects-card{grid-column:span 2}}
 @media(max-width:590px){.capture-dock{bottom:12px;gap:5px}.shutter{width:72px;height:72px}.shutter span{width:56px;height:56px}.shutter-caption{font-size:6px}.booth-bottom{height:43px}.booth-hint{max-width:136px;font-size:6px;line-height:1.4}.effects-card{padding:9px}.effect-heading{margin-bottom:7px}.effect-heading h2{font-size:15px}.effect-option{padding:5px 1px 4px}.effect-option>span{font-size:20px;height:22px}.effect-option small{font-size:6px}.edit-panel .effects-card{grid-column:span 2}}
+

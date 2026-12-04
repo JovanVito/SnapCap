@@ -136,3 +136,4 @@ setInterval(() => {
 }, 15_000).unref();
 
 server.listen(PORT, () => console.log(`Snap4Cuts is ready at http://localhost:${PORT}`));
+

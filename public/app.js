@@ -79,6 +79,7 @@
     try {
       const result = await api(`${roomPath()}/events?peerId=${encodeURIComponent(state.peerId)}&since=${state.sequence}`);
       if (result.clockOffset !== undefined) state.serverOffset = result.clockOffset;
+      if (Array.isArray(result.participants)) syncParticipants(result.participants);
       for (const event of result.events) {
         state.sequence = Math.max(state.sequence, event.seq);
         if (event.from === state.peerId && event.type !== 'participants') continue;
@@ -89,9 +90,7 @@
   async function handleEvent(event) {
     const { type, data, from } = event;
     if (type === 'participants') {
-      state.participants = data || []; renderParticipants();
-      for (const person of state.participants) if (person.id !== state.peerId) connectToPerson(person.id);
-      for (const [id, connection] of state.connections) if (!state.participants.some((person) => person.id === id)) { connection.close(); state.connections.delete(id); }
+      syncParticipants(data || []);
     } else if (type === 'signal') await receiveSignal(from, data);
     else if (type === 'state') {
       state.layout = data.layout || state.layout; state.theme = data.theme || state.theme; state.effect = data.effect || 'none'; state.character = data.character || 'none'; state.timer = data.timer || state.timer; renderSettings(); renderEffect(); renderPhotos();
@@ -168,6 +167,13 @@
     byId('guest-name').textContent = count > 1 ? escapeHtml(state.participants.find((p) => p.id !== state.peerId)?.name.toUpperCase() || 'YOUR FRIEND') : 'WAITING FOR FRIEND';
     if (count > 1) byId('guest-placeholder').innerHTML = `<span class="guest-avatar">✳</span><span>WAITING FOR<br>CAMERA CONNECTION</span>`;
     renderRemoteFeeds();
+  }
+  function syncParticipants(people) {
+    const next = people.map(({ id, name }) => ({ id, name }));
+    if (JSON.stringify(next) === JSON.stringify(state.participants)) return;
+    state.participants = next; renderParticipants();
+    for (const person of next) if (person.id !== state.peerId) connectToPerson(person.id);
+    for (const [id, connection] of state.connections) if (!next.some((person) => person.id === id)) { connection.close(); state.connections.delete(id); }
   }
   function renderRemoteFeeds() {
     const grid = byId('remote-grid'), peers = [...state.remoteStreams.entries()];
@@ -459,3 +465,4 @@
   renderPhotos(); renderSettings(); renderEffect();
   if (hasRoom) enterRoom(preferredRoomId).catch(() => showExpired());
 })();
+
