@@ -1,0 +1,10 @@
+{
+  "name": "snap4cuts-virtual-photobooth",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A room-based collaborative virtual photobooth with WebRTC and in-memory room cleanup.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=18" }
+}
