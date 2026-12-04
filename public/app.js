@@ -289,7 +289,7 @@
     context.save(); if (mirror) { context.translate(x + width, y); context.scale(-1, 1); context.drawImage(source, sx, sy, cropW, cropH, 0, 0, width, height); } else context.drawImage(source, sx, sy, cropW, cropH, x, y, width, height); context.restore();
   }
   function captureScene() {
-    compositor.width = 1400; compositor.height = 840;
+    compositor.width = 900; compositor.height = 540;
     ctx.fillStyle = '#f7f2e9'; ctx.fillRect(0, 0, compositor.width, compositor.height);
     const gap = 20, pad = 24, width = (compositor.width - pad * 2 - gap) / 2, height = compositor.height - pad * 2;
     const feeds = [localVideo, ...[...state.remoteStreams.values()].filter((video) => video.readyState >= 2 && video.videoWidth > 0)];
@@ -303,7 +303,7 @@
     ctx.fillStyle = '#717168'; ctx.font = '500 15px "DM Mono", monospace'; ctx.textAlign = 'center';
     const names = state.participants.map((person) => person.name.toUpperCase()).join('   ✳   ');
     ctx.fillText(names || 'A LITTLE PHOTOBOOTH MOMENT', compositor.width / 2, compositor.height - 41);
-    return compositor.toDataURL('image/jpeg', .91);
+    return compositor.toDataURL('image/jpeg', .72);
   }
   function drawEffect(context, x, y, width, height, effect, seed = 0) {
     const glyphs = { sparkles: ['✦', '✧', '✳', '⋆'], hearts: ['♡', '♥', 'ღ'], snow: ['❄', '✼', '❅'] };

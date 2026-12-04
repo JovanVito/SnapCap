@@ -2,10 +2,13 @@
   "name": "snap4cuts-virtual-photobooth",
   "version": "1.0.0",
   "private": true,
-  "description": "A room-based collaborative virtual photobooth with WebRTC and in-memory room cleanup.",
+  "description": "A real-time collaborative virtual photobooth with WebRTC and Firebase room storage.",
   "scripts": {
     "start": "node server.js"
   },
-  "engines": { "node": ">=18" }
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  }
 }
 

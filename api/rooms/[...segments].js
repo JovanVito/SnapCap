@@ -1,4 +1,4 @@
-const { handleRoomRoute } = require('../../lib/snapcap-api');
+const { handleRoomRoute } = require('../../lib/firebase-room-api');
 
 module.exports = async function handler(req, res) {
   try {

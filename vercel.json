@@ -1,6 +1,9 @@
 {
   "rewrites": [
     { "source": "/room/:roomId", "destination": "/" }
+  ],
+  "crons": [
+    { "path": "/api/cron/cleanup", "schedule": "0 0 * * *" }
   ]
 }
 
