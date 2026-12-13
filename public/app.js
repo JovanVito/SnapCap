@@ -39,8 +39,12 @@
   const hasRoom = !!roomIdFromPath || params.has('room');
   const preferredRoomId = roomIdFromPath || params.get('room');
   const state = { roomId: null, peerId: crypto.randomUUID(), name: `Friend ${Math.floor(Math.random() * 80 + 20)}`, expiresAt: 0, serverOffset: 0, layout: '2x4', theme: 'classic', effect: 'none', character: 'none', timer: 3, photos: [], participants: [], previewPhotoId: null, sequence: 0, localStream: null, connections: new Map(), remoteStreams: new Map(), pendingCandidates: new Map(), poller: null, ticker: null, heartbeat: null, cameraPending: false, capturePending: false, expired: false, toastTimer: null, activeCaptureTimeout: null, renderVersion: 0, renderTask: Promise.resolve() };
-  const localVideo = byId('local-video'), remoteVideo = byId('remote-video'), compositor = byId('compositor'), ctx = compositor.getContext('2d'), preview = byId('strip-preview');
-  const previewCtx = preview.getContext('2d');
+  const localVideo = byId('local-video'), compositor = byId('compositor'), ctx = compositor.getContext('2d');
+  const captureCanvas = document.createElement('canvas');
+  const captureContext = captureCanvas.getContext('2d');
+  const flash = byId('flash');
+  byId('strip-stage').append(flash);
+  let stripGeometry, retakeSlot, captureSlot;
   const characters = Object.fromEntries(['classic', 'christmas', 'valentine', 'halloween', 'retro'].map((name) => { const image = new Image(); image.src = `/assets/characters/${name}.svg`; return [name, image]; }));
 
   async function api(path, options = {}) {
@@ -88,7 +92,9 @@
 
   function hydrateRoom(room) {
     if (room.clockOffset !== undefined) state.serverOffset = room.clockOffset;
-    state.expiresAt = room.expiresAt; state.layout = room.layout || state.layout; state.theme = room.theme || state.theme; state.effect = room.effect || 'none'; state.character = room.character || 'none'; state.timer = room.timer || state.timer; state.photos = room.photos || []; state.participants = room.participants || []; state.sequence = room.sequence || 0;
+    state.expiresAt = room.expiresAt; state.layout = room.layout || state.layout; state.theme = room.theme || state.theme; state.effect = room.effect || 'none'; state.character = room.character || 'none'; state.timer = room.timer || state.timer; state.participants = room.participants || []; state.sequence = room.sequence || 0;
+    state.photos = [];
+    (room.photos || []).forEach((photo, index) => { state.photos[photo.slot ?? index] = photo; });
     state.frameColor = Object.hasOwn(framePalettes, room.frameColor) ? room.frameColor : 'theme';
     state.photoFilter = validPhotoFilter(room.photoFilter) ? room.photoFilter : 'theme';
     renderPhotos(); renderParticipants(); tickTimer();
@@ -96,23 +102,34 @@
   function updateRoomUrl() { if (!state.roomId) return; document.title = `Snap4Cuts · Room ${state.roomId}`; }
   function startRoomLoops() {
     clearInterval(state.poller); clearInterval(state.ticker); clearInterval(state.heartbeat);
-    state.poller = setInterval(pollEvents, 700); state.heartbeat = setInterval(() => sendEvent('presence', {}), 4500); state.ticker = setInterval(tickTimer, 250);
+    state.poller = setInterval(pollEvents, 700); state.heartbeat = setInterval(publishReadiness, 4500); state.ticker = setInterval(tickTimer, 250);
     pollEvents();
   }
 
+  let pollingRoom;
   async function pollEvents() {
-    if (!state.roomId || state.expired) return;
+    const roomId = state.roomId;
+    if (!roomId || state.expired || pollingRoom === roomId) return;
+    pollingRoom = roomId;
     try {
       const result = await api(`${roomPath()}/events?peerId=${encodeURIComponent(state.peerId)}&since=${state.sequence}`);
+      if (state.roomId !== roomId || state.expired) return;
       if (result.clockOffset !== undefined) state.serverOffset = result.clockOffset;
       if (Array.isArray(result.participants)) syncParticipants(result.participants);
       for (const event of result.events) {
+        if (state.roomId !== roomId || state.expired) break;
         if (event.seq <= state.sequence) continue;
         state.sequence = event.seq;
-        if (event.from === state.peerId && !['participants', 'state'].includes(event.type)) continue;
+        if (event.type === 'participants' && Array.isArray(result.participants)) continue;
+        if (event.from === state.peerId && !['participants', 'state', 'photo'].includes(event.type)) continue;
         await handleEvent(event);
       }
-    } catch (error) { if (error.message === 'expired') showExpired(); else setConnectionError(); }
+    } catch (error) {
+      if (state.roomId !== roomId || state.expired) return;
+      if (error.message === 'expired') showExpired(); else setConnectionError();
+    } finally {
+      if (pollingRoom === roomId) pollingRoom = undefined;
+    }
   }
   async function handleEvent(event) {
     const { type, data, from } = event;
@@ -132,9 +149,17 @@
       if (current.some((value, index) => value !== previous[index])) renderPhotos();
     } else if (type === 'countdown' && !state.capturePending) {
       const remaining = data.startAt - Date.now() - state.serverOffset;
-      if (remaining > 0) startCountdown(remaining);
+      const slot = Number.isInteger(data.slot) ? data.slot : activeSlot();
+      if (remaining > 0 && slot >= 0 && slot < slotCount()) startCountdown(remaining, slot);
     }
-    else if (type === 'photo' && data.image && !state.photos.some((photo) => photo.id === data.id)) { state.photos.push(data); state.previewPhotoId = data.id; if (state.photos.length > 12) state.photos.shift(); renderPhotos(); }
+    else if (type === 'photo' && data.image) {
+      const slot = Number.isInteger(data.slot) ? data.slot : state.photos.length;
+      if (slot < 0 || slot >= 12) return;
+      const previous = state.photos[slot];
+      if (previous?.revision > (data.revision || event.seq)) return;
+      state.photos[slot] = { ...data, revision: data.revision || event.seq };
+      if (previous?.id !== data.id) renderPhotos();
+    }
   }
   async function sendEvent(type, data = {}, to = null) {
     if (!state.roomId || state.expired) return;
@@ -149,8 +174,18 @@
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }, audio: false });
       if (state.expired) { stream.getTracks().forEach((track) => track.stop()); return; }
-      state.localStream = stream; localVideo.srcObject = stream; byId('camera-error').classList.add('hidden'); byId('camera-note').innerHTML = '<span>✿</span><span>Your camera stays right here on your device.</span>';
-      for (const connection of state.connections.values()) for (const track of stream.getTracks()) connection.pc.addTrack(track, stream);
+      state.localStream = stream; localVideo.srcObject = stream; byId('camera-error').classList.add('hidden');
+      const [track] = stream.getVideoTracks();
+      track.addEventListener('ended', () => {
+        if (state.localStream !== stream) return;
+        state.localStream = null;
+        localVideo.srcObject = null;
+        showCameraError('Camera stopped. Reconnect it and try again.');
+        publishReadiness();
+      });
+      for (const connection of state.connections.values()) {
+        connection.sender?.replaceTrack(track).catch(setConnectionError);
+      }
     } catch (error) {
       const denied = error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError';
       showCameraError(denied ? 'Camera permission was denied. Allow camera access in your browser settings, then try again.' : 'We couldn’t find a camera. Connect or enable a camera, then give it another try.');
@@ -163,9 +198,15 @@
     if (!remoteId || remoteId === state.peerId || state.connections.has(remoteId) || !state.roomId || state.expired) return;
     if (state.connections.size >= 5) { toast('This booth has room for up to six friends.'); return; }
     const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] });
-    const connection = { pc, remoteId, offered: false }; state.connections.set(remoteId, connection);
-    if (state.localStream) state.localStream.getTracks().forEach((track) => pc.addTrack(track, state.localStream));
-    pc.ontrack = (event) => { state.remoteStreams.set(remoteId, event.streams[0]); renderRemoteFeeds(); };
+    const offerer = state.peerId.localeCompare(remoteId) < 0;
+    const track = state.localStream?.getVideoTracks()[0];
+    const sender = offerer ? pc.addTransceiver(track || 'video', { direction: 'sendrecv' }).sender : null;
+    const connection = { pc, sender, remoteId, offered: false }; state.connections.set(remoteId, connection);
+    pc.ontrack = (event) => {
+      const stream = event.streams[0] || new MediaStream([event.track]);
+      state.remoteStreams.set(remoteId, stream);
+      renderRemoteFeeds();
+    };
     pc.onicecandidate = ({ candidate }) => { if (candidate) sendEvent('signal', { candidate }, remoteId); };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed') { setConnectionError(); pc.restartIce(); }
@@ -174,7 +215,7 @@
       if (pc.connectionState === 'closed') { state.remoteStreams.delete(remoteId); renderRemoteFeeds(); }
     };
     // Exactly one side originates an offer, avoiding simultaneous-offer collisions.
-    if (state.peerId.localeCompare(remoteId) < 0) makeOffer(connection);
+    if (offerer) makeOffer(connection);
   }
   async function makeOffer(connection) {
     if (connection.offered || connection.pc.signalingState !== 'stable') return;
@@ -191,7 +232,16 @@
         await pc.setRemoteDescription(data.description);
         for (const candidate of state.pendingCandidates.get(from) || []) await pc.addIceCandidate(candidate);
         state.pendingCandidates.delete(from);
-        if (data.description.type === 'offer') { const answer = await pc.createAnswer(); await pc.setLocalDescription(answer); await sendEvent('signal', { description: pc.localDescription }, from); }
+        if (data.description.type === 'offer') {
+          const video = pc.getTransceivers().find((entry) => entry.receiver.track.kind === 'video');
+          if (video) {
+            video.direction = 'sendrecv';
+            connection.sender = video.sender;
+            await connection.sender.replaceTrack(state.localStream?.getVideoTracks()[0] || null);
+          }
+          const answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
+          await sendEvent('signal', { description: pc.localDescription }, from);
+        }
       } else if (data.candidate) {
         if (pc.remoteDescription) await pc.addIceCandidate(data.candidate);
         else { const queued = state.pendingCandidates.get(from) || []; queued.push(data.candidate); state.pendingCandidates.set(from, queued); }
@@ -204,28 +254,68 @@
     byId('header-participants').textContent = phrase;
     byId('connection-status').innerHTML = `<i></i> ${escapeHtml(phrase.toUpperCase())}`;
     byId('guest-name').textContent = count > 1 ? escapeHtml(state.participants.find((p) => p.id !== state.peerId)?.name.toUpperCase() || 'YOUR FRIEND') : 'WAITING FOR FRIEND';
-    if (count > 1) byId('guest-placeholder').innerHTML = `<span class="guest-avatar">✳</span><span>WAITING FOR<br>CAMERA CONNECTION</span>`;
-    renderRemoteFeeds();
+    renderReadiness();
+  }
+  function localCameraReady() {
+    return Boolean(state.localStream?.getVideoTracks().some((track) => track.readyState === 'live') && localVideo.readyState >= 2 && localVideo.videoWidth);
+  }
+  function renderReadiness() {
+    const list = byId('camera-readiness');
+    const people = [{ id: state.peerId, name: 'You', ready: localCameraReady() }, ...state.participants.filter((person) => person.id !== state.peerId)];
+    list.replaceChildren(...people.map((person) => {
+      const item = document.createElement('li');
+      item.classList.toggle('ready', person.ready);
+      item.textContent = `${person.name}: ${person.ready ? 'Camera ready' : 'Camera off'}`;
+      return item;
+    }));
+  }
+  function publishReadiness() {
+    renderReadiness();
+    sendEvent('presence', { ready: localCameraReady() }).catch(() => {});
   }
   function syncParticipants(people) {
-    const next = people.map(({ id, name }) => ({ id, name }));
+    const next = people.map(({ id, name, ready }) => ({ id, name, ready: ready === true }));
     if (JSON.stringify(next) === JSON.stringify(state.participants)) return;
     state.participants = next; renderParticipants();
     for (const person of next) if (person.id !== state.peerId) connectToPerson(person.id);
-    for (const [id, connection] of state.connections) if (!next.some((person) => person.id === id)) { connection.close(); state.connections.delete(id); }
+    for (const [id, connection] of state.connections) if (!next.some((person) => person.id === id)) {
+      state.connections.delete(id);
+      state.remoteStreams.delete(id);
+      connection.pc.close();
+      renderRemoteFeeds();
+    }
   }
   function renderRemoteFeeds() {
     const grid = byId('remote-grid'), peers = [...state.remoteStreams.entries()];
     grid.replaceChildren();
-    if (!peers.length) { byId('guest-placeholder').classList.remove('hidden'); byId('guest-name').textContent = state.participants.length > 1 ? 'CONNECTING…' : 'WAITING FOR FRIEND'; remoteVideo.srcObject = null; return; }
-    byId('guest-placeholder').classList.add('hidden'); remoteVideo.srcObject = peers[0][1];
-    grid.style.gridTemplateColumns = `repeat(${Math.ceil(Math.sqrt(peers.length))},1fr)`;
-    grid.style.gridTemplateRows = `repeat(${Math.ceil(peers.length / Math.ceil(Math.sqrt(peers.length)))},1fr)`;
+    if (!peers.length) { updateRemoteCamera(); return; }
     peers.forEach(([id, stream]) => {
       const person = state.participants.find((candidate) => candidate.id === id), wrapper = document.createElement('div'), video = document.createElement('video'), label = document.createElement('span');
-      wrapper.className = 'remote-tile'; video.autoplay = true; video.playsInline = true; video.srcObject = stream; label.textContent = person?.name || 'FRIEND'; wrapper.append(video, label); grid.append(wrapper);
+      wrapper.className = 'remote-tile hidden';
+      video.autoplay = true; video.playsInline = true; video.muted = true;
+      const [track] = stream.getVideoTracks();
+      video.addEventListener('playing', updateRemoteCamera);
+      track?.addEventListener('mute', updateRemoteCamera);
+      track?.addEventListener('ended', updateRemoteCamera);
+      track?.addEventListener('unmute', updateRemoteCamera);
+      video.srcObject = stream;
+      label.textContent = person?.name || 'FRIEND'; wrapper.append(video, label); grid.append(wrapper);
     });
     byId('guest-name').textContent = peers.length > 1 ? `${peers.length} FRIENDS ON CAMERA` : (state.participants.find((person) => person.id === peers[0][0])?.name || 'YOUR FRIEND').toUpperCase();
+    updateRemoteCamera();
+  }
+  function visibleRemoteVideos() {
+    return [...document.querySelectorAll('#remote-grid video')].filter((video) =>
+      video.readyState >= 2 && video.videoWidth > 0 && video.srcObject?.getVideoTracks().some((track) => !track.muted && track.readyState === 'live'));
+  }
+  function updateRemoteCamera() {
+    const ready = new Set(visibleRemoteVideos());
+    const grid = byId('remote-grid'), columns = Math.ceil(Math.sqrt(ready.size)) || 1;
+    grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+    grid.style.gridTemplateRows = `repeat(${Math.ceil(ready.size / columns) || 1}, minmax(0, 1fr))`;
+    for (const tile of grid.children) tile.classList.toggle('hidden', !ready.has(tile.querySelector('video')));
+    byId('guest-cam').classList.toggle('has-camera', ready.size > 0);
+    byId('viewfinder').classList.toggle('has-peers', ready.size > 0);
   }
 
   function tickTimer() {
@@ -268,41 +358,63 @@
     document.querySelectorAll('.effect-option').forEach((button) => { const active = button.dataset.effect === state.effect; button.classList.toggle('is-active', active); button.setAttribute('aria-pressed', String(active)); });
     document.querySelectorAll('.character-option').forEach((button) => { const active = button.dataset.character === state.character; button.classList.toggle('is-active', active); button.setAttribute('aria-pressed', String(active)); });
     document.querySelectorAll('.timer-option').forEach((button) => button.classList.toggle('is-active', Number(button.dataset.timer) === state.timer));
-    const total = Number(state.layout.split('x')[0]) * Number(state.layout.split('x')[1]);
+    const total = slotCount();
     byId('photo-total').textContent = ` / ${total} SNAPS`;
-    byId('photo-count').textContent = `${Math.min(state.photos.length, total)}`;
-    byId('strip-preview-count').textContent = `${Math.min(state.photos.length, total)} / ${total} snaps`;
-    byId('strip-preview-hint').textContent = state.photos.length ? 'Looking cute already.' : 'Your little moments will show up here.';
+    byId('photo-count').textContent = state.photos.slice(0, total).filter(Boolean).length;
+    byId('preview-download').disabled = !state.photos.slice(0, total).some(Boolean);
     byId('next-preview').textContent = designs[state.theme].decoration.slice(0, 1);
-    renderShotRail(); renderCharacterPreview();
   }
-  function renderCharacterPreview() {
-    const sticker = byId('latest-mascot'), source = characters[state.character];
-    if (state.character === 'none' || !source) { sticker.classList.add('hidden'); return; }
-    sticker.src = source.src; sticker.classList.remove('hidden');
+  function slotCount() { return Number(state.layout.split('x')[1]) * 2; }
+  function activeSlot() {
+    if (captureSlot !== undefined) return captureSlot;
+    if (retakeSlot < slotCount() && state.photos[retakeSlot]) return retakeSlot;
+    for (let slot = 0; slot < slotCount(); slot++) if (!state.photos[slot]) return slot;
+    return -1;
   }
-  function renderShotRail() {
-    const rail = byId('shot-thumbnails'), latest = byId('latest-snapshot'), total = Number(state.layout.split('x')[0]) * Number(state.layout.split('x')[1]);
-    if (!state.photos.length) {
-      latest.classList.add('hidden'); rail.replaceChildren();
-      const empty = document.createElement('span'); empty.className = 'shot-empty'; empty.textContent = 'Your first snap will pop up here ✳'; rail.append(empty); return;
+  function positionInStrip(element, slot) {
+    const { width, height, pad, gap, slotH } = stripGeometry;
+    element.style.left = `${100 * (pad + slot % 2 * (slotH + gap)) / width}%`;
+    element.style.top = `${100 * (pad + Math.floor(slot / 2) * (slotH + gap)) / height}%`;
+    element.style.width = `${100 * slotH / width}%`;
+    element.style.height = `${100 * slotH / height}%`;
+  }
+  function updateStripControls(reveal = false) {
+    if (!stripGeometry || state.expired) return;
+    const slot = activeSlot(), viewfinder = byId('viewfinder');
+    const visible = slot >= 0 && slot < stripGeometry.rows * 2;
+    byId('next-preview').previousElementSibling.textContent = visible ? 'NEXT UP' : 'STRIP READY';
+    viewfinder.classList.toggle('hidden', !visible);
+    byId('cancel-retake').classList.toggle('hidden', retakeSlot === undefined || !visible);
+    byId('cancel-retake').disabled = state.capturePending;
+    if (visible) {
+      positionInStrip(viewfinder, slot);
+      viewfinder.style.setProperty('--live-photo-filter', activePhotoFilter()?.css || 'none');
+      viewfinder.querySelector('.viewfinder-tag').textContent = `${state.photos[slot] ? 'RETAKE' : 'LIVE'} · ${slot + 1}`;
+      if (reveal && !viewfinder.closest('.hidden')) {
+        const scroller = byId('strip-scroll');
+        const bottom = viewfinder.offsetTop + viewfinder.offsetHeight + 12;
+        if (viewfinder.offsetTop < scroller.scrollTop) scroller.scrollTop = Math.max(0, viewfinder.offsetTop - 12);
+        else if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = bottom - scroller.clientHeight;
+      }
     }
-    const selected = state.photos.find((photo) => photo.id === state.previewPhotoId) || state.photos.at(-1);
-    state.previewPhotoId = selected.id;
-    const filter = activePhotoFilter();
-    latest.classList.remove('hidden');
-    byId('latest-photo').src = selected.image;
-    byId('latest-photo').style.filter = filter?.css || 'none';
-    const position = state.photos.findIndex((photo) => photo.id === selected.id) + 1;
-    byId('latest-count').textContent = `${String(position).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
-    renderCharacterPreview(); rail.replaceChildren();
-    state.photos.slice(-12).forEach((photo, index) => {
-      const button = document.createElement('button'), image = document.createElement('img'), label = document.createElement('span');
-      button.type = 'button'; button.className = `shot-thumb${photo.id === selected.id ? ' is-active' : ''}`; button.setAttribute('aria-label', `Preview photo ${index + 1}`); button.setAttribute('aria-pressed', String(photo.id === selected.id));
-      image.src = photo.image; image.alt = ''; image.style.filter = filter?.css || 'none';
-      label.textContent = String(index + 1).padStart(2, '0'); button.append(image, label);
-      button.addEventListener('click', () => { state.previewPhotoId = photo.id; renderShotRail(); }); rail.append(button);
-    });
+    const controls = byId('strip-slots');
+    const focusedSlot = controls.contains(document.activeElement) ? document.activeElement.dataset.slot : undefined;
+    controls.replaceChildren();
+    for (let index = 0; index < stripGeometry.rows * 2; index++) {
+      if (!state.photos[index] || index === slot) continue;
+      const cell = document.createElement('div'), button = document.createElement('button');
+      cell.className = 'strip-slot'; positionInStrip(cell, index);
+      button.className = 'retake-slot'; button.type = 'button'; button.textContent = 'Retake';
+      button.dataset.slot = index; button.setAttribute('aria-label', `Retake photo ${index + 1}`);
+      button.disabled = state.capturePending;
+      button.addEventListener('click', () => {
+        retakeSlot = index;
+        updateStripControls(true);
+        byId('shutter').focus({ preventScroll: true });
+      });
+      cell.append(button); controls.append(cell);
+      if (focusedSlot === String(index) && !button.disabled) button.focus({ preventScroll: true });
+    }
   }
   function renderEffect() {
     const layer = byId('live-effects'); layer.dataset.effect = state.effect; layer.replaceChildren();
@@ -320,29 +432,34 @@
 
   function beginCapture() {
     if (state.capturePending || state.expired) return;
-    if (!state.localStream || !localVideo.videoWidth) { toast('Turn on your camera to take your first snap.'); byId('camera-error').classList.remove('hidden'); return; }
-    const total = Number(state.layout.split('x')[0]) * Number(state.layout.split('x')[1]);
-    if (state.photos.length >= total) { openShareModal(); return; }
+    if (!localCameraReady()) { toast('Turn on your camera to take a photo.'); return; }
+    const slot = activeSlot();
+    if (slot < 0) return;
     const durationMs = state.timer * 1000;
     const startAt = Date.now() + state.serverOffset + durationMs;
     const roomId = state.roomId;
-    const countdownSync = sendEvent('countdown', { durationMs, startAt }).catch((error) => {
+    const countdownSync = sendEvent('countdown', { durationMs, startAt, slot }).catch((error) => {
       if (state.roomId === roomId && !state.expired) toast(`The countdown couldn't sync: ${error.message}`);
     });
-    startCountdown(durationMs, () => captureAndShare(roomId, countdownSync));
+    startCountdown(durationMs, slot, () => captureAndShare(roomId, slot, countdownSync));
   }
-  function startCountdown(durationMs, onCapture) {
+  function startCountdown(durationMs, slot, onCapture) {
     if (state.expired) return;
     const deadline = performance.now() + durationMs;
     state.capturePending = true; byId('shutter').disabled = true;
+    captureSlot = slot;
+    updateStripControls(true);
     const overlay = byId('countdown-overlay'), number = byId('countdown-number'); overlay.classList.remove('hidden');
     const countdown = () => {
       const remaining = deadline - performance.now();
       if (remaining <= 0) {
         overlay.classList.add('hidden');
-        const flash = byId('flash'); flash.classList.remove('pop'); void flash.offsetWidth; flash.classList.add('pop');
+        positionInStrip(flash, slot);
+        flash.classList.remove('pop'); void flash.offsetWidth; flash.classList.add('pop');
         state.capturePending = false; byId('shutter').disabled = false;
+        captureSlot = undefined;
         onCapture?.();
+        if (!onCapture) updateStripControls(true);
         return;
       }
       number.textContent = Math.max(1, Math.ceil(remaining / 1000));
@@ -357,21 +474,22 @@
     context.save(); if (mirror) { context.translate(x + width, y); context.scale(-1, 1); context.drawImage(source, sx, sy, cropW, cropH, 0, 0, width, height); } else context.drawImage(source, sx, sy, cropW, cropH, x, y, width, height); context.restore();
   }
   function captureScene() {
-    compositor.width = 900; compositor.height = 540;
-    ctx.fillStyle = '#f7f2e9'; ctx.fillRect(0, 0, compositor.width, compositor.height);
-    const gap = 20, pad = 24, width = (compositor.width - pad * 2 - gap) / 2, height = compositor.height - pad * 2;
-    const feeds = [localVideo, ...[...state.remoteStreams.values()].filter((video) => video.readyState >= 2 && video.videoWidth > 0)];
-    const columns = Math.ceil(Math.sqrt(feeds.length)), rows = Math.ceil(feeds.length / columns), tileW = (compositor.width - pad * 2 - (columns - 1) * gap) / columns, tileH = (compositor.height - pad * 2 - (rows - 1) * gap) / rows;
-    feeds.forEach((feed, index) => {
-      const x = pad + (index % columns) * (tileW + gap), y = pad + Math.floor(index / columns) * (tileH + gap);
-      drawCover(ctx, feed, x, y, tileW, tileH, index === 0 && byId('mirror-toggle').getAttribute('aria-pressed') === 'true');
-      drawEffect(ctx, x, y, tileW, tileH, state.effect, index);
-    });
-    ctx.fillStyle = '#fffaf2'; ctx.fillRect(pad, compositor.height - 64, compositor.width - pad * 2, 36);
-    ctx.fillStyle = '#717168'; ctx.font = '500 15px "DM Mono", monospace'; ctx.textAlign = 'center';
-    const names = state.participants.map((person) => person.name.toUpperCase()).join('   ✳   ');
-    ctx.fillText(names || 'A LITTLE PHOTOBOOTH MOMENT', compositor.width / 2, compositor.height - 41);
-    return compositor.toDataURL('image/jpeg', .72);
+    const size = 720, peers = visibleRemoteVideos();
+    captureCanvas.width = captureCanvas.height = size;
+    const localWidth = peers.length ? size / 2 : size;
+    drawCover(captureContext, localVideo, 0, 0, localWidth, size, byId('mirror-toggle').getAttribute('aria-pressed') === 'true');
+    if (peers.length) {
+      const columns = Math.ceil(Math.sqrt(peers.length)), rows = Math.ceil(peers.length / columns);
+      const tileW = (size - localWidth) / columns, tileH = size / rows;
+      captureContext.fillStyle = '#30302d';
+      captureContext.fillRect(localWidth, 0, size - localWidth, size);
+      peers.forEach((video, index) => {
+        const x = localWidth + index % columns * tileW, y = Math.floor(index / columns) * tileH;
+        drawCover(captureContext, video, x, y, tileW, tileH);
+      });
+    }
+    drawEffect(captureContext, 0, 0, size, size, state.effect);
+    return captureCanvas.toDataURL('image/jpeg', .72);
   }
   function drawEffect(context, x, y, width, height, effect, seed = 0) {
     const glyphs = { sparkles: ['✦', '✧', '✳', '⋆'], hearts: ['♡', '♥', 'ღ'], snow: ['❄', '✼', '❅'] };
@@ -398,12 +516,12 @@
     context.drawImage(image, x, y, size, size); context.restore();
   }
   let photoUpload = Promise.resolve();
-  function captureAndShare(roomId, countdownSync) {
+  function captureAndShare(roomId, slot, countdownSync) {
     try {
-      const total = Number(state.layout.split('x')[0]) * Number(state.layout.split('x')[1]);
-      if (state.photos.length >= total) return;
-      const image = captureScene(), photo = { id: crypto.randomUUID(), image, at: Date.now() };
-      state.photos.push(photo); state.previewPhotoId = photo.id; if (state.photos.length > 12) state.photos.shift();
+      if (!localCameraReady()) throw new Error('Camera stopped during the countdown.');
+      const photo = { id: crypto.randomUUID(), image: captureScene(), at: Date.now(), slot };
+      state.photos[slot] = photo;
+      retakeSlot = undefined;
       renderPhotos();
       photoUpload = photoUpload.then(async () => {
         await countdownSync;
@@ -411,8 +529,23 @@
       }).catch((error) => {
         if (state.roomId === roomId && !state.expired) toast(`This photo couldn't sync: ${error.message}`);
       });
-      if (state.photos.length >= total) setTimeout(openShareModal, 650);
-    } catch (error) { toast(`This photo didn’t quite come through: ${error.message}`); }
+    } catch (error) {
+      updateStripControls(true);
+      toast(`This photo didn’t quite come through: ${error.message}`);
+    }
+  }
+
+  const photoImages = new WeakMap();
+  function loadPhotoImage(photo) {
+    if (!photoImages.has(photo)) {
+      photoImages.set(photo, new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => resolve(null);
+        image.src = photo.image;
+      }));
+    }
+    return photoImages.get(photo);
   }
 
   function renderPhotos() {
@@ -444,10 +577,11 @@
       }
     }
     state.renderTask = (async () => {
-      for (let i = 0; i < photos.length; i++) {
-        const image = new Image(); await new Promise((resolve) => { image.onload = resolve; image.onerror = resolve; image.src = photos[i].image; });
-        if (version !== state.renderVersion) return;
-        if (!image.naturalWidth) continue;
+      const images = await Promise.all(photos.map((photo) => photo && loadPhotoImage(photo)));
+      if (version !== state.renderVersion) return;
+      for (let i = 0; i < images.length; i++) {
+        const image = images[i];
+        if (!image?.naturalWidth) continue;
         const x = pad + (i % 2) * (slotH + gap);
         const y = pad + Math.floor(i / 2) * (slotH + gap);
         drawCover(out, image, x, y, slotH, slotH);
@@ -456,14 +590,18 @@
       const mascot = characters[character];
       if (mascot) {
         if (!mascot.complete) await new Promise((resolve) => { mascot.addEventListener('load', resolve, { once: true }); mascot.addEventListener('error', resolve, { once: true }); });
-        if (mascot.naturalWidth) for (let i = 0; i < rows * 2; i++) {
+        if (mascot.naturalWidth) for (let i = 0; i < photos.length; i++) {
+          if (!photos[i]) continue;
           const cellX = pad + (i % 2) * (slotH + gap), cellY = pad + Math.floor(i / 2) * (slotH + gap), stickerSize = Math.round(slotH * .22);
           drawCharacter(out, mascot, cellX + slotH - stickerSize - 9, cellY + slotH - stickerSize - 9, stickerSize);
         }
       }
       if (version !== state.renderVersion) return;
       drawFrame(temporary, design, footer, pad);
-      compositor.width = temporary.width; compositor.height = temporary.height; ctx.drawImage(temporary, 0, 0); refreshPreview();
+      const reveal = stripGeometry?.active !== activeSlot();
+      stripGeometry = { width, height, slotH, gap, pad, rows, active: activeSlot() };
+      compositor.width = width; compositor.height = height; ctx.drawImage(temporary, 0, 0);
+      updateStripControls(reveal);
     })();
     return state.renderTask;
   }
@@ -588,24 +726,56 @@
     if (state.theme === 'halloween') { context.font = '28px Georgia'; context.textAlign = 'left'; context.fillText('☾', 10, 31); context.textAlign = 'right'; context.fillText('✦', width - 10, 31); }
     if (state.theme === 'classic') { context.strokeStyle = '#ffffffb3'; context.lineWidth = 4; context.strokeRect(8, 8, width - 16, height - 16); }
   }
-  function refreshPreview() {
-    if (!compositor.width || !compositor.height) return;
-    previewCtx.clearRect(0, 0, preview.width, preview.height);
-    const scale = Math.min(preview.width / compositor.width, preview.height / compositor.height);
-    const width = compositor.width * scale, height = compositor.height * scale;
-    previewCtx.fillStyle = '#fff'; previewCtx.fillRect(0, 0, preview.width, preview.height);
-    previewCtx.drawImage(compositor, (preview.width - width) / 2, (preview.height - height) / 2, width, height);
+  function renderThemeThumbnails() {
+    for (const button of document.querySelectorAll('.theme-option')) {
+      const design = designs[button.dataset.theme];
+      const sample = document.createElement('canvas');
+      sample.className = 'mini-strip'; sample.width = 96; sample.height = 144;
+      sample.setAttribute('aria-hidden', 'true');
+      const pen = sample.getContext('2d');
+      pen.scale(.1, .1);
+      pen.fillStyle = design.background;
+      pen.fillRect(0, 0, 960, 1440);
+      if (design.paper) drawPaperPattern(pen, 960, 1440, design);
+      if (design.motif) drawFrameMotif(pen, 960, 1440, 110, design);
+      for (let index = 0; index < 6; index++) {
+        const x = 115 + index % 2 * 380, y = 80 + Math.floor(index / 2) * 390;
+        pen.fillStyle = index % 2 ? '#c7ab9c' : '#c4c5a9';
+        pen.fillRect(x, y, 350, 350);
+        pen.fillStyle = '#fff5e1';
+        pen.beginPath(); pen.arc(x + 175, y + 125, 56, 0, Math.PI * 2); pen.fill();
+        pen.beginPath(); pen.ellipse(x + 175, y + 270, 105, 76, 0, 0, Math.PI * 2); pen.fill();
+      }
+      pen.fillStyle = design.accent;
+      pen.fillRect(290, 1270, 380, 22);
+      button.querySelector('.theme-swatch').replaceWith(sample);
+    }
   }
-  async function renderStripBlob() {
+  async function renderStripBlob(story = false) {
     let version;
     do { await renderPhotos(); version = state.renderVersion; await state.renderTask; } while (version !== state.renderVersion);
-    return new Promise((resolve, reject) => compositor.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not render the photo strip')), 'image/png'));
+    if (state.expired) throw new Error('This session has expired.');
+    const canvas = story ? composeStory() : compositor;
+    return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not render the photo strip')), 'image/png'));
   }
-  function downloadBlob(blob) {
+  function composeStory() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080; canvas.height = 1920;
+    const pen = canvas.getContext('2d');
+    pen.fillStyle = '#eee8df';
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    const scale = Math.min(936 / compositor.width, 1490 / compositor.height);
+    const width = compositor.width * scale, height = compositor.height * scale;
+    const left = (canvas.width - width) / 2, top = (canvas.height - height) / 2;
+    pen.shadowColor = '#40342b38'; pen.shadowBlur = 34; pen.shadowOffsetY = 14;
+    pen.drawImage(compositor, left, top, width, height);
+    return canvas;
+  }
+  function downloadBlob(blob, story = false) {
     const link = document.createElement('a'), url = URL.createObjectURL(blob);
-    link.href = url; link.download = `photobooth-${designs[state.theme].name.replaceAll(' ', '-')}-${new Date().toISOString().replace(/[:.]/g, '-')}.png`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1500);
+    link.href = url; link.download = `photobooth-${designs[state.theme].name.replaceAll(' ', '-')}${story ? '-story' : ''}-${new Date().toISOString().replace(/[:.]/g, '-')}.png`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
-  async function downloadStrip() { try { const blob = await renderStripBlob(); downloadBlob(blob); toast('Your keepsake is on its way!'); } catch (error) { toast(error.message); } }
+  async function downloadStrip(story = false) { try { const blob = await renderStripBlob(story); downloadBlob(blob, story); toast('Your keepsake is on its way!'); } catch (error) { toast(error.message); } }
   function openShareModal() { byId('share-modal').classList.remove('hidden'); renderPhotos(); }
   async function shareStrip() {
     try {
@@ -634,11 +804,15 @@
     settingsUpload = Promise.resolve();
     state.localStream?.getTracks().forEach((track) => track.stop()); state.localStream = null;
     for (const connection of state.connections.values()) connection.pc.close(); state.connections.clear();
-    remoteVideo.srcObject = null; localVideo.srcObject = null; state.photos = [];
+    state.remoteStreams.clear(); renderRemoteFeeds(); localVideo.srcObject = null; state.photos = [];
+    retakeSlot = captureSlot = undefined;
+    state.renderVersion++;
     if (state.roomId) sendEvent('expired', {});
     state.expiresAt = 0; history.replaceState({}, '', '/'); document.title = 'Snap4Cuts · Session expired';
     byId('landing').classList.add('hidden'); byId('studio').classList.add('hidden'); byId('share-modal').classList.add('hidden'); byId('expired').classList.remove('hidden');
-    compositor.width = 1; compositor.height = 1; previewCtx.clearRect(0, 0, preview.width, preview.height);
+    compositor.width = 1; compositor.height = 1;
+    byId('viewfinder').classList.add('hidden');
+    byId('strip-slots').replaceChildren();
   }
 
   byId('create-room').addEventListener('click', createRoom);
@@ -646,6 +820,8 @@
   byId('copy-invite').addEventListener('click', copyInvite);
   byId('mirror-toggle').addEventListener('click', (event) => { const button = event.currentTarget, active = button.getAttribute('aria-pressed') === 'true'; button.setAttribute('aria-pressed', String(!active)); button.innerHTML = `↔ <span>Mirror</span> <b>${active ? 'OFF' : 'ON'}</b>`; byId('viewfinder').classList.toggle('mirror', !active); });
   byId('retry-camera').addEventListener('click', startCamera);
+  localVideo.addEventListener('playing', publishReadiness);
+  byId('cancel-retake').addEventListener('click', () => { retakeSlot = undefined; updateStripControls(true); });
   byId('shutter').addEventListener('click', beginCapture);
   document.querySelectorAll('.layout-option').forEach((button) => button.addEventListener('click', () => changeSetting('layout', button.dataset.layout)));
   document.querySelectorAll('.theme-option').forEach((button) => button.addEventListener('click', () => changeSetting('theme', button.dataset.theme)));
@@ -654,13 +830,16 @@
   document.querySelectorAll('.effect-option').forEach((button) => button.addEventListener('click', () => changeSetting('effect', button.dataset.effect)));
   document.querySelectorAll('.character-option').forEach((button) => button.addEventListener('click', () => changeSetting('character', button.dataset.character)));
   document.querySelectorAll('.timer-option').forEach((button) => button.addEventListener('click', () => changeSetting('timer', button.dataset.timer)));
-  byId('preview-download').addEventListener('click', downloadStrip); byId('download-strip').addEventListener('click', downloadStrip); byId('share-strip').addEventListener('click', shareStrip); byId('copy-image').addEventListener('click', copyStrip);
+  byId('preview-download').addEventListener('click', openShareModal);
+  byId('download-strip').addEventListener('click', () => downloadStrip());
+  byId('download-story').addEventListener('click', () => downloadStrip(true));
+  byId('share-strip').addEventListener('click', shareStrip); byId('copy-image').addEventListener('click', copyStrip);
   byId('close-modal').addEventListener('click', () => byId('share-modal').classList.add('hidden'));
   byId('share-modal').querySelector('.modal-backdrop').addEventListener('click', () => byId('share-modal').classList.add('hidden'));
   window.addEventListener('pagehide', () => { if (state.roomId && !state.expired) fetch(`${roomPath()}/events`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ peerId: state.peerId, type: 'leave', data: {} }) }); });
   window.addEventListener('popstate', () => { if (!location.pathname.startsWith('/room/')) showExpired(); });
 
-  renderPhotos(); renderSettings(); renderEffect();
+  renderThemeThumbnails(); renderPhotos(); renderEffect();
   if (hasRoom) enterRoom(preferredRoomId).catch(() => showExpired());
 })();
 

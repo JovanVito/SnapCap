@@ -23,7 +23,11 @@ function send(res, status, value) {
 }
 
 function publicRoom(room) {
-  return { id: room.id, createdAt: room.createdAt, expiresAt: room.expiresAt, layout: room.layout, theme: room.theme, frameColor: room.frameColor || 'theme', photoFilter: room.photoFilter || 'theme', effect: room.effect, character: room.character, timer: room.timer, photos: room.photos, participants: [...room.participants.values()].map(({ id, name }) => ({ id, name })) };
+  return { id: room.id, createdAt: room.createdAt, expiresAt: room.expiresAt, layout: room.layout, theme: room.theme, frameColor: room.frameColor || 'theme', photoFilter: room.photoFilter || 'theme', effect: room.effect, character: room.character, timer: room.timer, photos: room.photos.filter(Boolean), participants: participantList(room) };
+}
+
+function participantList(room) {
+  return [...room.participants.values()].map(({ id, name, ready }) => ({ id, name, ready: ready === true }));
 }
 
 function announce(room, type, data, from = null, to = null) {
@@ -75,19 +79,21 @@ const server = http.createServer(async (req, res) => {
         if (!peerId) return send(res, 400, { error: 'peerId required' });
         if (!room.participants.has(peerId) && room.participants.size >= 6) return send(res, 409, { error: 'This booth is full. Each room can hold six friends.' });
         room.participants.set(peerId, { id: peerId, name: String(data.name || 'Guest').slice(0, 24), joinedAt: Date.now(), lastSeen: Date.now() });
-        announce(room, 'participants', [...room.participants.values()].map(({ id, name }) => ({ id, name })), peerId);
+        announce(room, 'participants', participantList(room), peerId);
         return send(res, 200, { ...publicRoom(room), peerId, sequence: room.sequence, serverNow: Date.now() });
       } catch { return send(res, 400, { error: 'Invalid request' }); }
     }
     if (action === 'events' && req.method === 'GET') {
       const peerId = url.searchParams.get('peerId') || '';
       const since = Number(url.searchParams.get('since') || 0);
+      const member = room.participants.get(peerId);
+      if (member) member.lastSeen = Date.now();
       const stale = [...room.participants.values()].filter(member => member.id !== peerId && Date.now() - member.lastSeen > 15_000);
       if (stale.length) {
         stale.forEach(member => room.participants.delete(member.id));
-        announce(room, 'participants', [...room.participants.values()].map(({ id, name }) => ({ id, name })));
+        announce(room, 'participants', participantList(room));
       }
-      return send(res, 200, { events: room.events.filter(event => event.seq > since && (!event.to || event.to === peerId)).map(({ seq, type, data, from, at }) => ({ seq, type, data, from, at })), serverNow: Date.now() });
+      return send(res, 200, { events: room.events.filter(event => event.seq > since && (!event.to || event.to === peerId)).map(({ seq, type, data, from, at }) => ({ seq, type, data, from, at })), participants: participantList(room), serverNow: Date.now() });
     }
     if (action === 'events' && req.method === 'POST') {
       try {
@@ -95,12 +101,31 @@ const server = http.createServer(async (req, res) => {
         const from = String(data.peerId || '');
         if (!room.participants.has(from)) return send(res, 403, { error: 'Join this room before sending events' });
         if (!['signal', 'state', 'countdown', 'photo', 'expired', 'presence', 'leave'].includes(data.type)) return send(res, 400, { error: 'Unknown event type' });
-        if (data.type === 'presence') { const member = room.participants.get(from); if (member) member.lastSeen = Date.now(); return send(res, 200, { ok: true }); }
-        if (data.type === 'leave') { room.participants.delete(from); announce(room, 'participants', [...room.participants.values()].map(({ id, name }) => ({ id, name })), from); return send(res, 200, { ok: true }); }
+        if (data.type === 'presence') {
+          const member = room.participants.get(from);
+          member.lastSeen = Date.now();
+          if (typeof data.data?.ready === 'boolean') member.ready = data.data.ready;
+          return send(res, 200, { ok: true });
+        }
+        if (data.type === 'leave') { room.participants.delete(from); announce(room, 'participants', participantList(room), from); return send(res, 200, { ok: true }); }
+        if (data.type === 'photo') {
+          const input = data.data;
+          if (typeof input?.image !== 'string' || input.image.length > 850_000) return send(res, 413, { error: 'Photo is missing or too large' });
+          const slot = input.slot ?? room.photos.length;
+          if (!Number.isInteger(slot) || slot < 0 || slot >= 12) return send(res, 400, { error: 'Invalid photo slot' });
+          const photo = { id: String(input.id || randomUUID()).slice(0, 64), image: input.image, slot, at: Date.now(), revision: room.sequence + 1 };
+          room.photos[slot] = photo;
+          announce(room, 'photo', photo, from);
+          return send(res, 200, { ok: true, serverNow: Date.now() });
+        }
         if (data.type === 'signal' && data.to) announce(room, data.type, data.data, from, String(data.to));
         else {
           let payload = data.data;
-          if (data.type === 'countdown') payload = { startAt: countdownStartAt(data.data, Date.now()) };
+          if (data.type === 'countdown') {
+            payload = { startAt: countdownStartAt(data.data, Date.now()) };
+            const slot = data.data?.slot;
+            if (Number.isInteger(slot) && slot >= 0 && slot < 12) payload.slot = slot;
+          }
           if (data.type === 'state') payload = { ...data.data, theme: undefined, frameColor: undefined, photoFilter: undefined, ...roomStylingPatch(data.data) };
           announce(room, data.type, payload, from);
         }
@@ -110,11 +135,6 @@ const server = http.createServer(async (req, res) => {
           if (['none', 'sparkles', 'hearts', 'snow', 'confetti'].includes(data.data?.effect)) room.effect = data.data.effect;
           if (['none', 'classic', 'christmas', 'valentine', 'halloween', 'retro'].includes(data.data?.character)) room.character = data.data.character;
           if ([3, 5].includes(data.data?.timer)) room.timer = data.data.timer;
-        }
-        if (data.type === 'photo' && typeof data.data?.image === 'string' && data.data.image.length < 4_000_000) {
-          room.photos.push({ id: data.data.id || randomUUID(), image: data.data.image, at: Date.now() });
-          if (room.photos.length > 12) room.photos.splice(0, room.photos.length - 12);
-          announce(room, 'photos', room.photos.map(({ id, at }) => ({ id, at })), from);
         }
         if (data.type === 'expired') { deleteRoom(room.id); return send(res, 200, { ok: true }); }
         return send(res, 200, { ok: true, serverNow: Date.now(), startAt: data.type === 'countdown' ? room.events.at(-1)?.data?.startAt : undefined });
