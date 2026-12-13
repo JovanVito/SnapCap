@@ -9,9 +9,27 @@
     valentine: { background: '#f4bfd0', ink: '#762f4d', accent: '#bf3f69', name: 'valentine', title: 'MADE WITH A LITTLE LOVE', decoration: '♡   ♥   ♡' },
     halloween: { background: '#383044', ink: '#ffe0a3', accent: '#e28943', name: 'halloween', title: 'SPOOKY LITTLE MOMENTS', decoration: '☾  ✦  ☽' },
     retro: { background: '#282a25', ink: '#efe1ae', accent: '#c86e51', name: 'retro film', title: 'A ROLL TO REMEMBER', decoration: '35 MM  ·  ✳  ·  400 ISO' },
-    'pink-dots': { background: '#efc7d3', ink: '#593747', accent: '#ac647f', name: 'pink dots', title: 'LITTLE THINGS WE KEPT', decoration: '✦  ♡  ✦', paper: 'dots', photoFilter: 'grayscale(1) sepia(.16) contrast(1.08)' },
-    'paper-notes': { background: '#f6f0e4', ink: '#444036', accent: '#69765c', name: 'paper notes', title: 'A PAGE FROM TODAY', decoration: '✎  ✳  ♡', paper: 'grid', photoFilter: 'sepia(.22) saturate(.72)' },
+    'pink-dots': { background: '#efc7d3', ink: '#593747', accent: '#ac647f', name: 'pink dots', title: 'LITTLE THINGS WE KEPT', decoration: '✦  ♡  ✦', paper: 'dots', photoFilter: 'mono' },
+    'paper-notes': { background: '#f6f0e4', ink: '#444036', accent: '#69765c', name: 'paper notes', title: 'A PAGE FROM TODAY', decoration: '✎  ✳  ♡', paper: 'grid', photoFilter: 'warm' },
   };
+  const framePalettes = {
+    cream: { background: '#f6efdf', ink: '#42372c', accent: '#866b53', label: '#fff9ee' },
+    blush: { background: '#f3c4d1', ink: '#593747', accent: '#ab607b', label: '#ffe7ef' },
+    cherry: { background: '#a9324b', ink: '#fff0ec', accent: '#f6a8b5', label: '#812438' },
+    sage: { background: '#cad7b8', ink: '#344732', accent: '#657e54', label: '#edf3e2' },
+    lilac: { background: '#ded2ee', ink: '#47345c', accent: '#80659b', label: '#f4ebff' },
+    ink: { background: '#29282f', ink: '#f9f1e8', accent: '#ceaf88', label: '#3a3541' },
+  };
+  const photoFilters = {
+    mono: { css: 'grayscale(1) sepia(.16) contrast(1.08)', saturation: 0, sepia: 0, contrast: 1.08, gains: [1.06, 1.02, .96] },
+    warm: { css: 'sepia(.22) saturate(.72)', saturation: .72, sepia: .22, contrast: 1, gains: [1, 1, 1] },
+    cool: { css: 'sepia(.16) hue-rotate(155deg) saturate(.8) contrast(1.05)', saturation: .8, sepia: 0, contrast: 1.05, gains: [.92, 1, 1.1] },
+    faded: { css: 'saturate(.75) contrast(.82) brightness(1.08)', saturation: .75, sepia: 0, contrast: .82, gains: [1.08, 1.08, 1.08] },
+  };
+  function activePhotoFilter() {
+    const name = state.photoFilter === 'theme' ? designs[state.theme].photoFilter : state.photoFilter;
+    return Object.hasOwn(photoFilters, name) ? photoFilters[name] : null;
+  }
   const roomIdFromPath = location.pathname.match(/^\/room\/([\w-]+)\/?$/)?.[1];
   const params = new URLSearchParams(location.search);
   const hasRoom = !!roomIdFromPath || params.has('room');
@@ -67,7 +85,9 @@
   function hydrateRoom(room) {
     if (room.clockOffset !== undefined) state.serverOffset = room.clockOffset;
     state.expiresAt = room.expiresAt; state.layout = room.layout || state.layout; state.theme = room.theme || state.theme; state.effect = room.effect || 'none'; state.character = room.character || 'none'; state.timer = room.timer || state.timer; state.photos = room.photos || []; state.participants = room.participants || []; state.sequence = room.sequence || 0;
-    renderSettings(); renderPhotos(); renderParticipants(); tickTimer();
+    state.frameColor = Object.hasOwn(framePalettes, room.frameColor) ? room.frameColor : 'theme';
+    state.photoFilter = validPhotoFilter(room.photoFilter) ? room.photoFilter : 'theme';
+    renderPhotos(); renderParticipants(); tickTimer();
   }
   function updateRoomUrl() { if (!state.roomId) return; document.title = `Snap4Cuts · Room ${state.roomId}`; }
   function startRoomLoops() {
@@ -83,8 +103,9 @@
       if (result.clockOffset !== undefined) state.serverOffset = result.clockOffset;
       if (Array.isArray(result.participants)) syncParticipants(result.participants);
       for (const event of result.events) {
-        state.sequence = Math.max(state.sequence, event.seq);
-        if (event.from === state.peerId && event.type !== 'participants') continue;
+        if (event.seq <= state.sequence) continue;
+        state.sequence = event.seq;
+        if (event.from === state.peerId && !['participants', 'state'].includes(event.type)) continue;
         await handleEvent(event);
       }
     } catch (error) { if (error.message === 'expired') showExpired(); else setConnectionError(); }
@@ -95,7 +116,16 @@
       syncParticipants(data || []);
     } else if (type === 'signal') await receiveSignal(from, data);
     else if (type === 'state') {
-      state.layout = data.layout || state.layout; state.theme = data.theme || state.theme; state.effect = data.effect || 'none'; state.character = data.character || 'none'; state.timer = data.timer || state.timer; renderSettings(); renderEffect(); renderPhotos();
+      const previous = [state.layout, state.theme, state.effect, state.character, state.timer, state.frameColor, state.photoFilter];
+      for (const key of ['layout', 'effect', 'character', 'timer']) {
+        if (data[key] !== undefined) state[key] = data[key];
+      }
+      if (Object.hasOwn(designs, data.theme)) state.theme = data.theme;
+      if (data.frameColor === 'theme' || Object.hasOwn(framePalettes, data.frameColor)) state.frameColor = data.frameColor;
+      if (validPhotoFilter(data.photoFilter)) state.photoFilter = data.photoFilter;
+      if (data.effect !== undefined) renderEffect();
+      const current = [state.layout, state.theme, state.effect, state.character, state.timer, state.frameColor, state.photoFilter];
+      if (current.some((value, index) => value !== previous[index])) renderPhotos();
     } else if (type === 'countdown' && !state.capturePending) {
       const remaining = data.startAt - Date.now() - state.serverOffset;
       if (remaining > 0) startCountdown(remaining);
@@ -202,14 +232,31 @@
     if (seconds === 0) showExpired();
   }
 
-  async function changeSetting(key, value) {
-    if (key === 'layout') state.layout = value; else if (key === 'theme') state.theme = value; else if (key === 'effect') state.effect = value; else if (key === 'character') state.character = value; else if (key === 'timer') state.timer = Number(value);
-    renderSettings(); renderEffect(); renderPhotos(); renderCharacterPreview();
-    await sendEvent('state', { layout: state.layout, theme: state.theme, effect: state.effect, character: state.character, timer: state.timer });
+  function validPhotoFilter(value) {
+    return value === 'theme' || value === 'original' || Object.hasOwn(photoFilters, value);
+  }
+
+  let settingsUpload = Promise.resolve();
+  function changeSetting(key, value) {
+    const roomId = state.roomId;
+    if (!roomId || state.expired) return;
+    const nextValue = key === 'timer' ? Number(value) : value;
+    state[key] = nextValue;
+    if (key === 'effect') renderEffect();
+    renderPhotos();
+    settingsUpload = settingsUpload.then(() => {
+      if (state.roomId === roomId && !state.expired) return sendEvent('state', { [key]: nextValue });
+    }).catch((error) => {
+      if (state.roomId === roomId && !state.expired) toast(`Couldn't sync this setting: ${error.message}`);
+    });
   }
   function renderSettings() {
     document.querySelectorAll('.layout-option').forEach((button) => button.classList.toggle('is-active', button.dataset.layout === state.layout));
     document.querySelectorAll('.theme-option').forEach((button) => button.classList.toggle('is-active', button.dataset.theme === state.theme));
+    const colorSelect = byId('frame-color');
+    colorSelect.value = state.frameColor || 'theme';
+    colorSelect.style.setProperty('--current-frame-color', framePalettes[state.frameColor]?.background || designs[state.theme].background);
+    byId('photo-filter').value = state.photoFilter || 'theme';
     document.querySelectorAll('.effect-option').forEach((button) => { const active = button.dataset.effect === state.effect; button.classList.toggle('is-active', active); button.setAttribute('aria-pressed', String(active)); });
     document.querySelectorAll('.character-option').forEach((button) => { const active = button.dataset.character === state.character; button.classList.toggle('is-active', active); button.setAttribute('aria-pressed', String(active)); });
     document.querySelectorAll('.timer-option').forEach((button) => button.classList.toggle('is-active', Number(button.dataset.timer) === state.timer));
@@ -234,14 +281,18 @@
     }
     const selected = state.photos.find((photo) => photo.id === state.previewPhotoId) || state.photos.at(-1);
     state.previewPhotoId = selected.id;
-    latest.classList.remove('hidden'); byId('latest-photo').src = selected.image;
+    const filter = activePhotoFilter();
+    latest.classList.remove('hidden');
+    byId('latest-photo').src = selected.image;
+    byId('latest-photo').style.filter = filter?.css || 'none';
     const position = state.photos.findIndex((photo) => photo.id === selected.id) + 1;
     byId('latest-count').textContent = `${String(position).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
     renderCharacterPreview(); rail.replaceChildren();
     state.photos.slice(-12).forEach((photo, index) => {
       const button = document.createElement('button'), image = document.createElement('img'), label = document.createElement('span');
       button.type = 'button'; button.className = `shot-thumb${photo.id === selected.id ? ' is-active' : ''}`; button.setAttribute('aria-label', `Preview photo ${index + 1}`); button.setAttribute('aria-pressed', String(photo.id === selected.id));
-      image.src = photo.image; image.alt = ''; label.textContent = String(index + 1).padStart(2, '0'); button.append(image, label);
+      image.src = photo.image; image.alt = ''; image.style.filter = filter?.css || 'none';
+      label.textContent = String(index + 1).padStart(2, '0'); button.append(image, label);
       button.addEventListener('click', () => { state.previewPhotoId = photo.id; renderShotRail(); }); rail.append(button);
     });
   }
@@ -362,20 +413,23 @@
     const rows = Number(layout.split('x')[1]), width = 1000, pad = theme === 'retro' ? 64 : 44, gap = 20;
     const slotH = Math.round((width - pad * 2 - gap) / 2), footer = 115, height = pad * 2 + rows * slotH + (rows - 1) * gap + footer + 18;
     const temporary = document.createElement('canvas'); temporary.width = width; temporary.height = height;
-    const out = temporary.getContext('2d'), design = designs[theme], photos = state.photos.slice(0, rows * 2);
+    const filter = activePhotoFilter(), palette = framePalettes[state.frameColor];
+    const out = temporary.getContext('2d', { willReadFrequently: Boolean(filter) });
+    const design = { ...designs[theme], ...palette };
+    const photos = state.photos.slice(0, rows * 2);
     out.fillStyle = design.background; out.fillRect(0, 0, width, height);
     if (design.paper) drawPaperPattern(out, width, height, design);
     if (theme === 'retro') {
       out.fillStyle = design.accent;
       for (let y = 33; y < height - 30; y += 38) { out.fillRect(16, y, 23, 23); out.fillRect(width - 39, y, 23, 23); }
-      out.fillStyle = '#e6d9a8'; for (let y = 37; y < height - 30; y += 38) { out.fillRect(20, y + 4, 15, 15); out.fillRect(width - 35, y + 4, 15, 15); }
+      out.fillStyle = palette?.label || '#e6d9a8'; for (let y = 37; y < height - 30; y += 38) { out.fillRect(20, y + 4, 15, 15); out.fillRect(width - 35, y + 4, 15, 15); }
     }
     for (let i = 0; i < rows * 2; i++) {
       const x = pad + (i % 2) * (slotH + gap), y = pad + Math.floor(i / 2) * (slotH + gap);
       out.fillStyle = '#211f1c19'; out.fillRect(x - 3, y + 3, slotH, slotH);
       if (!photos[i]) {
-        out.fillStyle = theme === 'classic' ? '#eee8dd' : `${design.ink}16`; out.fillRect(x, y, slotH, slotH);
-        out.strokeStyle = theme === 'classic' ? '#ddd3c5' : `${design.ink}38`; out.setLineDash([9, 8]); out.lineWidth = 2; out.strokeRect(x + 8, y + 8, slotH - 16, slotH - 16); out.setLineDash([]);
+        out.fillStyle = theme === 'classic' && !palette ? '#eee8dd' : `${design.ink}16`; out.fillRect(x, y, slotH, slotH);
+        out.strokeStyle = theme === 'classic' && !palette ? '#ddd3c5' : `${design.ink}38`; out.setLineDash([9, 8]); out.lineWidth = 2; out.strokeRect(x + 8, y + 8, slotH - 16, slotH - 16); out.setLineDash([]);
         out.fillStyle = design.accent; out.font = '34px Georgia'; out.textAlign = 'center'; out.textBaseline = 'middle'; out.fillText(['✳', '✿', '♡', '✦', '☼', '✺'][i % 6], x + slotH / 2, y + slotH / 2);
         out.fillStyle = design.ink; out.globalAlpha = .65; out.font = '500 13px "DM Mono", monospace'; out.fillText(`SNAP ${String(i + 1).padStart(2, '0')}`, x + slotH / 2, y + slotH / 2 + 39); out.globalAlpha = 1;
       }
@@ -383,11 +437,12 @@
     state.renderTask = (async () => {
       for (let i = 0; i < photos.length; i++) {
         const image = new Image(); await new Promise((resolve) => { image.onload = resolve; image.onerror = resolve; image.src = photos[i].image; });
+        if (version !== state.renderVersion) return;
         if (!image.naturalWidth) continue;
-        out.save();
-        if (design.photoFilter) out.filter = design.photoFilter;
-        drawCover(out, image, pad + (i % 2) * (slotH + gap), pad + Math.floor(i / 2) * (slotH + gap), slotH, slotH);
-        out.restore();
+        const x = pad + (i % 2) * (slotH + gap);
+        const y = pad + Math.floor(i / 2) * (slotH + gap);
+        drawCover(out, image, x, y, slotH, slotH);
+        if (filter) applyPhotoFilter(out, x, y, slotH, filter);
       }
       const mascot = characters[character];
       if (mascot) {
@@ -403,6 +458,25 @@
     })();
     return state.renderTask;
   }
+  function applyPhotoFilter(context, x, y, size, filter) {
+    const image = context.getImageData(x, y, size, size);
+    const pixels = image.data;
+    const { saturation, sepia, contrast, gains } = filter;
+    const shift = 128 * (1 - contrast);
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      const tone = r * .213 + g * .715 + b * .072;
+      const red = r + (.393 * r + .769 * g + .189 * b - r) * sepia;
+      const green = g + (.349 * r + .686 * g + .168 * b - g) * sepia;
+      const blue = b + (.272 * r + .534 * g + .131 * b - b) * sepia;
+      const warmTone = sepia ? red * .213 + green * .715 + blue * .072 : tone;
+      pixels[i] = ((warmTone + (red - warmTone) * saturation) * contrast + shift) * gains[0];
+      pixels[i + 1] = ((warmTone + (green - warmTone) * saturation) * contrast + shift) * gains[1];
+      pixels[i + 2] = ((warmTone + (blue - warmTone) * saturation) * contrast + shift) * gains[2];
+    }
+    context.putImageData(image, x, y);
+  }
+
   function drawPaperPattern(context, width, height, design) {
     const spacing = design.paper === 'dots' ? 38 : 24;
     context.save();
@@ -430,7 +504,7 @@
   function drawFrame(canvas, design, footer, pad) {
     const context = canvas.getContext('2d'), width = canvas.width, height = canvas.height;
     if (design.paper) {
-      context.fillStyle = design.paper === 'dots' ? '#ffe5ed' : '#fffaf1';
+      context.fillStyle = design.label || (design.paper === 'dots' ? '#ffe5ed' : '#fffaf1');
       context.fillRect(width / 2 - 213, height - 107, 426, 100);
       context.strokeStyle = design.accent;
       context.lineWidth = 1.5;
@@ -492,6 +566,7 @@
     byId('shutter').disabled = false;
     byId('countdown-overlay').classList.add('hidden');
     photoUpload = Promise.resolve();
+    settingsUpload = Promise.resolve();
     state.localStream?.getTracks().forEach((track) => track.stop()); state.localStream = null;
     for (const connection of state.connections.values()) connection.pc.close(); state.connections.clear();
     remoteVideo.srcObject = null; localVideo.srcObject = null; state.photos = [];
@@ -509,6 +584,8 @@
   byId('shutter').addEventListener('click', beginCapture);
   document.querySelectorAll('.layout-option').forEach((button) => button.addEventListener('click', () => changeSetting('layout', button.dataset.layout)));
   document.querySelectorAll('.theme-option').forEach((button) => button.addEventListener('click', () => changeSetting('theme', button.dataset.theme)));
+  byId('frame-color').addEventListener('change', (event) => changeSetting('frameColor', event.currentTarget.value));
+  byId('photo-filter').addEventListener('change', (event) => changeSetting('photoFilter', event.currentTarget.value));
   document.querySelectorAll('.effect-option').forEach((button) => button.addEventListener('click', () => changeSetting('effect', button.dataset.effect)));
   document.querySelectorAll('.character-option').forEach((button) => button.addEventListener('click', () => changeSetting('character', button.dataset.character)));
   document.querySelectorAll('.timer-option').forEach((button) => button.addEventListener('click', () => changeSetting('timer', button.dataset.timer)));

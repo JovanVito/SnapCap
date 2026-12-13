@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { countdownStartAt } = require('./lib/countdown');
+const { roomStylingPatch } = require('./lib/room-styling');
 
 const PORT = Number(process.env.PORT || 4173);
 const ROOM_TTL = 5 * 60 * 1000;
@@ -22,7 +23,7 @@ function send(res, status, value) {
 }
 
 function publicRoom(room) {
-  return { id: room.id, createdAt: room.createdAt, expiresAt: room.expiresAt, layout: room.layout, theme: room.theme, effect: room.effect, character: room.character, timer: room.timer, photos: room.photos, participants: [...room.participants.values()].map(({ id, name }) => ({ id, name })) };
+  return { id: room.id, createdAt: room.createdAt, expiresAt: room.expiresAt, layout: room.layout, theme: room.theme, frameColor: room.frameColor || 'theme', photoFilter: room.photoFilter || 'theme', effect: room.effect, character: room.character, timer: room.timer, photos: room.photos, participants: [...room.participants.values()].map(({ id, name }) => ({ id, name })) };
 }
 
 function announce(room, type, data, from = null, to = null) {
@@ -98,10 +99,13 @@ const server = http.createServer(async (req, res) => {
         if (data.type === 'leave') { room.participants.delete(from); announce(room, 'participants', [...room.participants.values()].map(({ id, name }) => ({ id, name })), from); return send(res, 200, { ok: true }); }
         if (data.type === 'signal' && data.to) announce(room, data.type, data.data, from, String(data.to));
         else {
-          const payload = data.type === 'countdown' ? { startAt: countdownStartAt(data.data, Date.now()) } : data.data;
+          let payload = data.data;
+          if (data.type === 'countdown') payload = { startAt: countdownStartAt(data.data, Date.now()) };
+          if (data.type === 'state') payload = { ...data.data, frameColor: undefined, photoFilter: undefined, ...roomStylingPatch(data.data) };
           announce(room, data.type, payload, from);
         }
         if (data.type === 'state') {
+          Object.assign(room, roomStylingPatch(data.data));
           if (['2x2', '2x4', '2x6'].includes(data.data?.layout)) room.layout = data.data.layout;
           if (['classic', 'christmas', 'valentine', 'halloween', 'retro', 'pink-dots', 'paper-notes'].includes(data.data?.theme)) room.theme = data.data.theme;
           if (['none', 'sparkles', 'hearts', 'snow', 'confetti'].includes(data.data?.effect)) room.effect = data.data.effect;

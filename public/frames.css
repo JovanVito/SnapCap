@@ -9,3 +9,41 @@
   background-image: linear-gradient(#69765c40 1px, transparent 1px), linear-gradient(90deg, #69765c40 1px, transparent 1px);
   background-size: 6px 6px;
 }
+
+.frame-customization {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  border-top: 1px solid #e9e3d9;
+  margin-top: 12px;
+  padding-top: 10px;
+}
+
+.frame-customization label {
+  display: grid;
+  gap: 5px;
+  font: 500 10px var(--mono);
+  color: #635c52;
+}
+
+.frame-customization select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 7px;
+  border: 1px solid #d7cfc2;
+  border-radius: 7px;
+  background: #fffdf9;
+  color: #40372f;
+  font: inherit;
+  font-size: 12px;
+}
+
+.frame-customization select:focus-visible {
+  outline: 2px solid #c4576c;
+  outline-offset: 2px;
+}
+
+#frame-color {
+  border-inline-start: 5px solid var(--current-frame-color, #fffaf2);
+}
