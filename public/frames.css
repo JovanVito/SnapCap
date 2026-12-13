@@ -47,3 +47,28 @@
 #frame-color {
   border-inline-start: 5px solid var(--current-frame-color, #fffaf2);
 }
+
+.frame-collection {
+  border-top: 1px solid #e9e3d9;
+  margin-top: 10px;
+  padding-top: 8px;
+}
+
+.frame-collection summary {
+  cursor: pointer;
+  color: #40372f;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.frame-collection summary span {
+  float: right;
+  color: #746b5f;
+  font: 10px var(--mono);
+}
+
+.frame-collection-options { margin-top: 8px; }
+.swatch-midnight-lace { background: #272841; border: 2px double #e7bd73; color: #f6ce86; }
+.swatch-pocket-arcade { background: #304840; color: #bde58a; }
+.swatch-cartoon-club { background: #e4d8ff; color: #a73359; }
+.swatch-berry-picnic { background: #fff1d8; color: #be4564; }

@@ -11,6 +11,10 @@
     retro: { background: '#282a25', ink: '#efe1ae', accent: '#c86e51', name: 'retro film', title: 'A ROLL TO REMEMBER', decoration: '35 MM  ·  ✳  ·  400 ISO' },
     'pink-dots': { background: '#efc7d3', ink: '#593747', accent: '#ac647f', name: 'pink dots', title: 'LITTLE THINGS WE KEPT', decoration: '✦  ♡  ✦', paper: 'dots', photoFilter: 'mono' },
     'paper-notes': { background: '#f6f0e4', ink: '#444036', accent: '#69765c', name: 'paper notes', title: 'A PAGE FROM TODAY', decoration: '✎  ✳  ♡', paper: 'grid', photoFilter: 'warm' },
+    'midnight-lace': { background: '#272841', ink: '#fff3dc', accent: '#e7bd73', name: 'midnight lace', title: 'AFTER THE STARS CAME OUT', decoration: '✦  ☾  ✦', motif: 'lace', photoFilter: 'mono' },
+    'pocket-arcade': { background: '#304840', ink: '#f9efcd', accent: '#bde58a', name: 'pocket arcade', title: 'MEMORY SAVED', decoration: '▣  PRESS PLAY  ▣', motif: 'pixels', photoFilter: 'warm' },
+    'cartoon-club': { background: '#e4d8ff', ink: '#452945', accent: '#ce5475', name: 'cartoon club', title: 'THE GIGGLE ISSUE', decoration: '✷  SNAP!  ✷', motif: 'comics' },
+    'berry-picnic': { background: '#fff1d8', ink: '#572b38', accent: '#be4564', name: 'berry picnic', title: 'A SWEET LITTLE DAY', decoration: '✿  ♡  ✿', motif: 'berries' },
   };
   const framePalettes = {
     cream: { background: '#f6efdf', ink: '#42372c', accent: '#866b53', label: '#fff9ee' },
@@ -252,7 +256,11 @@
   }
   function renderSettings() {
     document.querySelectorAll('.layout-option').forEach((button) => button.classList.toggle('is-active', button.dataset.layout === state.layout));
-    document.querySelectorAll('.theme-option').forEach((button) => button.classList.toggle('is-active', button.dataset.theme === state.theme));
+    document.querySelectorAll('.theme-option').forEach((button) => {
+      const active = button.dataset.theme === state.theme;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
     const colorSelect = byId('frame-color');
     colorSelect.value = state.frameColor || 'theme';
     colorSelect.style.setProperty('--current-frame-color', framePalettes[state.frameColor]?.background || designs[state.theme].background);
@@ -410,7 +418,8 @@
   function renderPhotos() {
     renderSettings();
     const version = ++state.renderVersion, theme = state.theme, layout = state.layout, character = state.character;
-    const rows = Number(layout.split('x')[1]), width = 1000, pad = theme === 'retro' ? 64 : 44, gap = 20;
+    const rows = Number(layout.split('x')[1]), width = 1000, gap = 20;
+    const pad = theme === 'retro' || designs[theme].motif ? 64 : 44;
     const slotH = Math.round((width - pad * 2 - gap) / 2), footer = 115, height = pad * 2 + rows * slotH + (rows - 1) * gap + footer + 18;
     const temporary = document.createElement('canvas'); temporary.width = width; temporary.height = height;
     const filter = activePhotoFilter(), palette = framePalettes[state.frameColor];
@@ -501,8 +510,62 @@
     }
     context.restore();
   }
+  function drawFrameMotif(context, width, height, pad, design) {
+    context.save();
+    context.strokeStyle = design.accent;
+    context.fillStyle = design.accent;
+    context.lineWidth = 2;
+    context.strokeRect(9, 9, width - 18, height - 18);
+    if (design.motif === 'lace') context.strokeRect(15, 15, width - 30, height - 30);
+
+    const motifs = {
+      lace(x, y) {
+        context.beginPath();
+        context.moveTo(x, y - 11); context.lineTo(x + 3, y - 3);
+        context.lineTo(x + 11, y); context.lineTo(x + 3, y + 3);
+        context.lineTo(x, y + 11); context.lineTo(x - 3, y + 3);
+        context.lineTo(x - 11, y); context.lineTo(x - 3, y - 3);
+        context.closePath(); context.fill();
+        context.beginPath(); context.arc(x, y, 15, 0, Math.PI * 2); context.stroke();
+      },
+      pixels(x, y) {
+        context.strokeRect(x - 12, y - 9, 24, 18);
+        context.fillRect(x - 7, y - 4, 14, 8);
+        context.fillRect(x - 6, y + 11, 12, 3);
+      },
+      comics(x, y) {
+        context.beginPath(); context.ellipse(x, y, 16, 11, 0, 0, Math.PI * 2); context.stroke();
+        context.beginPath();
+        context.moveTo(x - 4, y + 10); context.lineTo(x - 9, y + 16); context.lineTo(x + 4, y + 10);
+        context.stroke();
+        for (let i = -1; i <= 1; i++) context.fillRect(x + i * 6 - 1, y - 1, 3, 3);
+      },
+      berries(x, y) {
+        context.beginPath();
+        context.moveTo(x, y - 6);
+        context.bezierCurveTo(x - 22, y - 18, x - 16, y + 8, x, y + 15);
+        context.bezierCurveTo(x + 16, y + 8, x + 22, y - 18, x, y - 6);
+        context.fill();
+        context.beginPath();
+        context.moveTo(x - 8, y - 13); context.lineTo(x, y - 8); context.lineTo(x + 7, y - 15);
+        context.stroke();
+        context.save();
+        context.fillStyle = design.background;
+        for (const [dx, dy] of [[-5, 1], [5, 1], [0, 6]]) context.fillRect(x + dx - 1, y + dy, 2, 3);
+        context.restore();
+      },
+    };
+
+    for (let y = 75; y < height - 55; y += 94) {
+      motifs[design.motif](pad / 2 + 3, y);
+      motifs[design.motif](width - pad / 2 - 3, y);
+    }
+    context.restore();
+  }
+
   function drawFrame(canvas, design, footer, pad) {
     const context = canvas.getContext('2d'), width = canvas.width, height = canvas.height;
+    if (design.motif) drawFrameMotif(context, width, height, pad, design);
     if (design.paper) {
       context.fillStyle = design.label || (design.paper === 'dots' ? '#ffe5ed' : '#fffaf1');
       context.fillRect(width / 2 - 213, height - 107, 426, 100);
@@ -513,7 +576,9 @@
     context.textAlign = 'center'; context.textBaseline = 'alphabetic'; context.fillStyle = design.ink; context.globalAlpha = .83;
     context.font = '500 15px "DM Mono", monospace'; context.fillText(design.decoration, width / 2, height - 77);
     context.globalAlpha = 1;
-    context.font = design.paper ? 'italic 25px Georgia, serif' : '600 19px "DM Sans", sans-serif';
+    if (design.motif === 'pixels') context.font = '600 22px "DM Mono", monospace';
+    else if (design.paper || design.motif === 'lace') context.font = 'italic 25px Georgia, serif';
+    else context.font = '600 19px "DM Sans", sans-serif';
     context.fillText(design.title, width / 2, height - 43);
     context.font = '12px "DM Mono", monospace'; context.globalAlpha = .66;
     const stamp = new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }).toUpperCase(); context.fillText(state.theme === 'retro' ? `KODAK 400 · ${stamp}` : stamp, width / 2, height - 19); context.globalAlpha = 1;
@@ -592,7 +657,6 @@
   byId('preview-download').addEventListener('click', downloadStrip); byId('download-strip').addEventListener('click', downloadStrip); byId('share-strip').addEventListener('click', shareStrip); byId('copy-image').addEventListener('click', copyStrip);
   byId('close-modal').addEventListener('click', () => byId('share-modal').classList.add('hidden'));
   byId('share-modal').querySelector('.modal-backdrop').addEventListener('click', () => byId('share-modal').classList.add('hidden'));
-  byId('theme-more').addEventListener('click', () => toast(`Choose from ${Object.keys(designs).length} frames.`));
   window.addEventListener('pagehide', () => { if (state.roomId && !state.expired) fetch(`${roomPath()}/events`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ peerId: state.peerId, type: 'leave', data: {} }) }); });
   window.addEventListener('popstate', () => { if (!location.pathname.startsWith('/room/')) showExpired(); });
 
