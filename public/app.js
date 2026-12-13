@@ -9,6 +9,8 @@
     valentine: { background: '#f4bfd0', ink: '#762f4d', accent: '#bf3f69', name: 'valentine', title: 'MADE WITH A LITTLE LOVE', decoration: '♡   ♥   ♡' },
     halloween: { background: '#383044', ink: '#ffe0a3', accent: '#e28943', name: 'halloween', title: 'SPOOKY LITTLE MOMENTS', decoration: '☾  ✦  ☽' },
     retro: { background: '#282a25', ink: '#efe1ae', accent: '#c86e51', name: 'retro film', title: 'A ROLL TO REMEMBER', decoration: '35 MM  ·  ✳  ·  400 ISO' },
+    'pink-dots': { background: '#efc7d3', ink: '#593747', accent: '#ac647f', name: 'pink dots', title: 'LITTLE THINGS WE KEPT', decoration: '✦  ♡  ✦', paper: 'dots', photoFilter: 'grayscale(1) sepia(.16) contrast(1.08)' },
+    'paper-notes': { background: '#f6f0e4', ink: '#444036', accent: '#69765c', name: 'paper notes', title: 'A PAGE FROM TODAY', decoration: '✎  ✳  ♡', paper: 'grid', photoFilter: 'sepia(.22) saturate(.72)' },
   };
   const roomIdFromPath = location.pathname.match(/^\/room\/([\w-]+)\/?$/)?.[1];
   const params = new URLSearchParams(location.search);
@@ -362,6 +364,7 @@
     const temporary = document.createElement('canvas'); temporary.width = width; temporary.height = height;
     const out = temporary.getContext('2d'), design = designs[theme], photos = state.photos.slice(0, rows * 2);
     out.fillStyle = design.background; out.fillRect(0, 0, width, height);
+    if (design.paper) drawPaperPattern(out, width, height, design);
     if (theme === 'retro') {
       out.fillStyle = design.accent;
       for (let y = 33; y < height - 30; y += 38) { out.fillRect(16, y, 23, 23); out.fillRect(width - 39, y, 23, 23); }
@@ -380,7 +383,11 @@
     state.renderTask = (async () => {
       for (let i = 0; i < photos.length; i++) {
         const image = new Image(); await new Promise((resolve) => { image.onload = resolve; image.onerror = resolve; image.src = photos[i].image; });
-        if (image.naturalWidth) drawCover(out, image, pad + (i % 2) * (slotH + gap), pad + Math.floor(i / 2) * (slotH + gap), slotH, slotH);
+        if (!image.naturalWidth) continue;
+        out.save();
+        if (design.photoFilter) out.filter = design.photoFilter;
+        drawCover(out, image, pad + (i % 2) * (slotH + gap), pad + Math.floor(i / 2) * (slotH + gap), slotH, slotH);
+        out.restore();
       }
       const mascot = characters[character];
       if (mascot) {
@@ -396,11 +403,44 @@
     })();
     return state.renderTask;
   }
+  function drawPaperPattern(context, width, height, design) {
+    const spacing = design.paper === 'dots' ? 38 : 24;
+    context.save();
+    context.beginPath();
+    if (design.paper === 'dots') {
+      context.fillStyle = design.accent;
+      context.globalAlpha = .24;
+      for (let y = 12; y < height; y += spacing) {
+        const offset = Math.floor(y / spacing) % 2 ? spacing / 2 : 0;
+        for (let x = 12 + offset; x < width; x += spacing) {
+          context.moveTo(x + 4, y);
+          context.arc(x, y, 4, 0, Math.PI * 2);
+        }
+      }
+      context.fill();
+    } else {
+      context.strokeStyle = design.accent;
+      context.globalAlpha = .18;
+      for (let x = 12; x < width; x += spacing) { context.moveTo(x, 0); context.lineTo(x, height); }
+      for (let y = 12; y < height; y += spacing) { context.moveTo(0, y); context.lineTo(width, y); }
+      context.stroke();
+    }
+    context.restore();
+  }
   function drawFrame(canvas, design, footer, pad) {
     const context = canvas.getContext('2d'), width = canvas.width, height = canvas.height;
+    if (design.paper) {
+      context.fillStyle = design.paper === 'dots' ? '#ffe5ed' : '#fffaf1';
+      context.fillRect(width / 2 - 213, height - 107, 426, 100);
+      context.strokeStyle = design.accent;
+      context.lineWidth = 1.5;
+      context.strokeRect(width / 2 - 213, height - 107, 426, 100);
+    }
     context.textAlign = 'center'; context.textBaseline = 'alphabetic'; context.fillStyle = design.ink; context.globalAlpha = .83;
     context.font = '500 15px "DM Mono", monospace'; context.fillText(design.decoration, width / 2, height - 77);
-    context.globalAlpha = 1; context.font = '600 19px "DM Sans", sans-serif'; context.fillText(design.title, width / 2, height - 43);
+    context.globalAlpha = 1;
+    context.font = design.paper ? 'italic 25px Georgia, serif' : '600 19px "DM Sans", sans-serif';
+    context.fillText(design.title, width / 2, height - 43);
     context.font = '12px "DM Mono", monospace'; context.globalAlpha = .66;
     const stamp = new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }).toUpperCase(); context.fillText(state.theme === 'retro' ? `KODAK 400 · ${stamp}` : stamp, width / 2, height - 19); context.globalAlpha = 1;
     context.fillStyle = design.accent;
@@ -475,7 +515,7 @@
   byId('preview-download').addEventListener('click', downloadStrip); byId('download-strip').addEventListener('click', downloadStrip); byId('share-strip').addEventListener('click', shareStrip); byId('copy-image').addEventListener('click', copyStrip);
   byId('close-modal').addEventListener('click', () => byId('share-modal').classList.add('hidden'));
   byId('share-modal').querySelector('.modal-backdrop').addEventListener('click', () => byId('share-modal').classList.add('hidden'));
-  byId('theme-more').addEventListener('click', () => toast('Five frames, five very good moods.'));
+  byId('theme-more').addEventListener('click', () => toast(`Choose from ${Object.keys(designs).length} frames.`));
   window.addEventListener('pagehide', () => { if (state.roomId && !state.expired) fetch(`${roomPath()}/events`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ peerId: state.peerId, type: 'leave', data: {} }) }); });
   window.addEventListener('popstate', () => { if (!location.pathname.startsWith('/room/')) showExpired(); });
 

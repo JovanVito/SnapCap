@@ -103,7 +103,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (data.type === 'state') {
           if (['2x2', '2x4', '2x6'].includes(data.data?.layout)) room.layout = data.data.layout;
-          if (['classic', 'christmas', 'valentine', 'halloween', 'retro'].includes(data.data?.theme)) room.theme = data.data.theme;
+          if (['classic', 'christmas', 'valentine', 'halloween', 'retro', 'pink-dots', 'paper-notes'].includes(data.data?.theme)) room.theme = data.data.theme;
           if (['none', 'sparkles', 'hearts', 'snow', 'confetti'].includes(data.data?.effect)) room.effect = data.data.effect;
           if (['none', 'classic', 'christmas', 'valentine', 'halloween', 'retro'].includes(data.data?.character)) room.character = data.data.character;
           if ([3, 5].includes(data.data?.timer)) room.timer = data.data.timer;
