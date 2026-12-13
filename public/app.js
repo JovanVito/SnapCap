@@ -94,7 +94,10 @@
     } else if (type === 'signal') await receiveSignal(from, data);
     else if (type === 'state') {
       state.layout = data.layout || state.layout; state.theme = data.theme || state.theme; state.effect = data.effect || 'none'; state.character = data.character || 'none'; state.timer = data.timer || state.timer; renderSettings(); renderEffect(); renderPhotos();
-    } else if (type === 'countdown') startCountdown(data.startAt, from);
+    } else if (type === 'countdown' && !state.capturePending) {
+      const remaining = data.startAt - Date.now() - state.serverOffset;
+      if (remaining > 0) startCountdown(remaining);
+    }
     else if (type === 'photo' && data.image && !state.photos.some((photo) => photo.id === data.id)) { state.photos.push(data); state.previewPhotoId = data.id; if (state.photos.length > 12) state.photos.shift(); renderPhotos(); }
   }
   async function sendEvent(type, data = {}, to = null) {
@@ -259,22 +262,26 @@
     if (!state.localStream || !localVideo.videoWidth) { toast('Turn on your camera to take your first snap.'); byId('camera-error').classList.remove('hidden'); return; }
     const total = Number(state.layout.split('x')[0]) * Number(state.layout.split('x')[1]);
     if (state.photos.length >= total) { openShareModal(); return; }
-    state.capturePending = true; byId('shutter').disabled = true;
-    sendEvent('countdown', { durationMs: state.timer * 1000 }).then((response) => {
-      if (response?.clockOffset !== undefined) state.serverOffset = response.clockOffset;
-      if (response?.startAt) startCountdown(response.startAt, state.peerId);
-    }).catch((error) => { state.capturePending = false; byId('shutter').disabled = false; toast(`The shutter couldn't sync: ${error.message}`); });
+    const durationMs = state.timer * 1000;
+    const startAt = Date.now() + state.serverOffset + durationMs;
+    const roomId = state.roomId;
+    const countdownSync = sendEvent('countdown', { durationMs, startAt }).catch((error) => {
+      if (state.roomId === roomId && !state.expired) toast(`The countdown couldn't sync: ${error.message}`);
+    });
+    startCountdown(durationMs, () => captureAndShare(roomId, countdownSync));
   }
-  function startCountdown(startAt, initiator) {
-    if (state.expired || !state.localStream) return;
+  function startCountdown(durationMs, onCapture) {
+    if (state.expired) return;
+    const deadline = performance.now() + durationMs;
+    state.capturePending = true; byId('shutter').disabled = true;
     const overlay = byId('countdown-overlay'), number = byId('countdown-number'); overlay.classList.remove('hidden');
-    clearTimeout(state.activeCaptureTimeout);
     const countdown = () => {
-      const remaining = startAt - (Date.now() + state.serverOffset);
+      const remaining = deadline - performance.now();
       if (remaining <= 0) {
         overlay.classList.add('hidden');
         const flash = byId('flash'); flash.classList.remove('pop'); void flash.offsetWidth; flash.classList.add('pop');
-        state.activeCaptureTimeout = setTimeout(() => { if (initiator === state.peerId) captureAndShare(); }, 220);
+        state.capturePending = false; byId('shutter').disabled = false;
+        onCapture?.();
         return;
       }
       number.textContent = Math.max(1, Math.ceil(remaining / 1000));
@@ -329,16 +336,22 @@
     context.save(); context.shadowColor = '#19161355'; context.shadowBlur = size * .12; context.shadowOffsetY = size * .045;
     context.drawImage(image, x, y, size, size); context.restore();
   }
-  async function captureAndShare() {
+  let photoUpload = Promise.resolve();
+  function captureAndShare(roomId, countdownSync) {
     try {
       const total = Number(state.layout.split('x')[0]) * Number(state.layout.split('x')[1]);
       if (state.photos.length >= total) return;
       const image = captureScene(), photo = { id: crypto.randomUUID(), image, at: Date.now() };
       state.photos.push(photo); state.previewPhotoId = photo.id; if (state.photos.length > 12) state.photos.shift();
-      renderPhotos(); await sendEvent('photo', photo);
+      renderPhotos();
+      photoUpload = photoUpload.then(async () => {
+        await countdownSync;
+        if (state.roomId === roomId && !state.expired) await sendEvent('photo', photo);
+      }).catch((error) => {
+        if (state.roomId === roomId && !state.expired) toast(`This photo couldn't sync: ${error.message}`);
+      });
       if (state.photos.length >= total) setTimeout(openShareModal, 650);
     } catch (error) { toast(`This photo didn’t quite come through: ${error.message}`); }
-    finally { state.capturePending = false; byId('shutter').disabled = false; }
   }
 
   function renderPhotos() {
@@ -435,6 +448,10 @@
   function showExpired() {
     if (state.expired) return; state.expired = true;
     clearInterval(state.poller); clearInterval(state.ticker); clearInterval(state.heartbeat); clearTimeout(state.activeCaptureTimeout);
+    state.capturePending = false;
+    byId('shutter').disabled = false;
+    byId('countdown-overlay').classList.add('hidden');
+    photoUpload = Promise.resolve();
     state.localStream?.getTracks().forEach((track) => track.stop()); state.localStream = null;
     for (const connection of state.connections.values()) connection.pc.close(); state.connections.clear();
     remoteVideo.srcObject = null; localVideo.srcObject = null; state.photos = [];

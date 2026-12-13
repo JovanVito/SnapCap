@@ -2,6 +2,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { countdownStartAt } = require('./lib/countdown');
 
 const PORT = Number(process.env.PORT || 4173);
 const ROOM_TTL = 5 * 60 * 1000;
@@ -97,7 +98,7 @@ const server = http.createServer(async (req, res) => {
         if (data.type === 'leave') { room.participants.delete(from); announce(room, 'participants', [...room.participants.values()].map(({ id, name }) => ({ id, name })), from); return send(res, 200, { ok: true }); }
         if (data.type === 'signal' && data.to) announce(room, data.type, data.data, from, String(data.to));
         else {
-          const payload = data.type === 'countdown' ? { startAt: Date.now() + Math.max(1000, Math.min(7000, Number(data.data?.durationMs) || 3000)) } : data.data;
+          const payload = data.type === 'countdown' ? { startAt: countdownStartAt(data.data, Date.now()) } : data.data;
           announce(room, data.type, payload, from);
         }
         if (data.type === 'state') {
