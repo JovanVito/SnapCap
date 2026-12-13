@@ -15,6 +15,8 @@
     'pocket-arcade': { background: '#304840', ink: '#f9efcd', accent: '#bde58a', name: 'pocket arcade', title: 'MEMORY SAVED', decoration: '▣  PRESS PLAY  ▣', motif: 'pixels', photoFilter: 'warm' },
     'cartoon-club': { background: '#e4d8ff', ink: '#452945', accent: '#ce5475', name: 'cartoon club', title: 'THE GIGGLE ISSUE', decoration: '✷  SNAP!  ✷', motif: 'comics' },
     'berry-picnic': { background: '#fff1d8', ink: '#572b38', accent: '#be4564', name: 'berry picnic', title: 'A SWEET LITTLE DAY', decoration: '✿  ♡  ✿', motif: 'berries' },
+    'scrapbook-party': { background: '#f4e0ce', ink: '#55362e', accent: '#ba414f', label: '#fff4dc', name: 'scrapbook party', title: 'BITS AND PIECES OF US', decoration: '✦  ✂  ♡', paper: 'gingham', trim: 'tape', arrangement: 'collage' },
+    'ribbon-diary': { background: '#f6dce7', ink: '#59384b', accent: '#a85276', label: '#fff0f5', name: 'ribbon diary', title: 'TIED TOGETHER', decoration: '♡  ✧  ♡', paper: 'stripes', trim: 'stitch' },
   };
   const framePalettes = {
     cream: { background: '#f6efdf', ink: '#42372c', accent: '#866b53', label: '#fff9ee' },
@@ -30,6 +32,27 @@
     cool: { css: 'sepia(.16) hue-rotate(155deg) saturate(.8) contrast(1.05)', saturation: .8, sepia: 0, contrast: 1.05, gains: [.92, 1, 1.1] },
     faded: { css: 'saturate(.75) contrast(.82) brightness(1.08)', saturation: .75, sepia: 0, contrast: .82, gains: [1.08, 1.08, 1.08] },
   };
+  const frameOptions = {
+    framePattern: ['theme', 'plain', 'dots', 'grid', 'gingham', 'stripes'],
+    frameTrim: ['theme', 'plain', 'mat', 'tape', 'stitch'],
+    frameArrangement: ['theme', 'grid', 'collage'],
+  };
+  const styleFields = [...Object.keys(frameOptions), 'customFrameColor', 'frameCaption'];
+  function readFrameOption(key, value) {
+    if (key === 'customFrameColor') return /^#[0-9a-f]{6}$/i.test(value || '') ? value : '#eab1bd';
+    if (key === 'frameCaption') return typeof value === 'string' ? value.trim().slice(0, 42) : '';
+    return frameOptions[key].includes(value) ? value : 'theme';
+  }
+  function currentPalette() {
+    if (state.frameColor !== 'custom') return framePalettes[state.frameColor];
+    const background = readFrameOption('customFrameColor', state.customFrameColor);
+    const channels = background.slice(1).match(/../g).map((hex) => {
+      const value = parseInt(hex, 16) / 255;
+      return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+    });
+    const dark = channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722 < .179;
+    return { background, ink: dark ? '#fffaf4' : '#27202b', accent: dark ? '#ffc4d8' : '#7f375a', label: background };
+  }
   function activePhotoFilter() {
     const name = state.photoFilter === 'theme' ? designs[state.theme].photoFilter : state.photoFilter;
     return Object.hasOwn(photoFilters, name) ? photoFilters[name] : null;
@@ -95,8 +118,9 @@
     state.expiresAt = room.expiresAt; state.layout = room.layout || state.layout; state.theme = room.theme || state.theme; state.effect = room.effect || 'none'; state.character = room.character || 'none'; state.timer = room.timer || state.timer; state.participants = room.participants || []; state.sequence = room.sequence || 0;
     state.photos = [];
     (room.photos || []).forEach((photo, index) => { state.photos[photo.slot ?? index] = photo; });
-    state.frameColor = Object.hasOwn(framePalettes, room.frameColor) ? room.frameColor : 'theme';
+    state.frameColor = room.frameColor === 'custom' || Object.hasOwn(framePalettes, room.frameColor) ? room.frameColor : 'theme';
     state.photoFilter = validPhotoFilter(room.photoFilter) ? room.photoFilter : 'theme';
+    for (const key of styleFields) state[key] = readFrameOption(key, room[key]);
     renderPhotos(); renderParticipants(); tickTimer();
   }
   function updateRoomUrl() { if (!state.roomId) return; document.title = `Snap4Cuts · Room ${state.roomId}`; }
@@ -137,16 +161,17 @@
       syncParticipants(data || []);
     } else if (type === 'signal') await receiveSignal(from, data);
     else if (type === 'state') {
-      const previous = [state.layout, state.theme, state.effect, state.character, state.timer, state.frameColor, state.photoFilter];
+      const settingKeys = ['layout', 'theme', 'effect', 'character', 'timer', 'frameColor', 'photoFilter', ...styleFields];
+      const previous = settingKeys.map((key) => state[key]);
       for (const key of ['layout', 'effect', 'character', 'timer']) {
         if (data[key] !== undefined) state[key] = data[key];
       }
       if (Object.hasOwn(designs, data.theme)) state.theme = data.theme;
-      if (data.frameColor === 'theme' || Object.hasOwn(framePalettes, data.frameColor)) state.frameColor = data.frameColor;
+      if (['theme', 'custom'].includes(data.frameColor) || Object.hasOwn(framePalettes, data.frameColor)) state.frameColor = data.frameColor;
       if (validPhotoFilter(data.photoFilter)) state.photoFilter = data.photoFilter;
+      for (const key of styleFields) if (data[key] !== undefined) state[key] = readFrameOption(key, data[key]);
       if (data.effect !== undefined) renderEffect();
-      const current = [state.layout, state.theme, state.effect, state.character, state.timer, state.frameColor, state.photoFilter];
-      if (current.some((value, index) => value !== previous[index])) renderPhotos();
+      if (settingKeys.some((key, index) => state[key] !== previous[index])) renderPhotos();
     } else if (type === 'countdown' && !state.capturePending) {
       const remaining = data.startAt - Date.now() - state.serverOffset;
       const slot = Number.isInteger(data.slot) ? data.slot : activeSlot();
@@ -332,14 +357,16 @@
 
   let settingsUpload = Promise.resolve();
   function changeSetting(key, value) {
+    changeSettings({ [key]: key === 'timer' ? Number(value) : value });
+  }
+  function changeSettings(patch) {
     const roomId = state.roomId;
     if (!roomId || state.expired) return;
-    const nextValue = key === 'timer' ? Number(value) : value;
-    state[key] = nextValue;
-    if (key === 'effect') renderEffect();
+    Object.assign(state, patch);
+    if (patch.effect !== undefined) renderEffect();
     renderPhotos();
     settingsUpload = settingsUpload.then(() => {
-      if (state.roomId === roomId && !state.expired) return sendEvent('state', { [key]: nextValue });
+      if (state.roomId === roomId && !state.expired) return sendEvent('state', patch);
     }).catch((error) => {
       if (state.roomId === roomId && !state.expired) toast(`Couldn't sync this setting: ${error.message}`);
     });
@@ -353,8 +380,14 @@
     });
     const colorSelect = byId('frame-color');
     colorSelect.value = state.frameColor || 'theme';
-    colorSelect.style.setProperty('--current-frame-color', framePalettes[state.frameColor]?.background || designs[state.theme].background);
+    colorSelect.style.setProperty('--current-frame-color', currentPalette()?.background || designs[state.theme].background);
     byId('photo-filter').value = state.photoFilter || 'theme';
+    byId('custom-frame-color').value = readFrameOption('customFrameColor', state.customFrameColor);
+    byId('frame-pattern').value = state.framePattern || 'theme';
+    byId('frame-trim').value = state.frameTrim || 'theme';
+    byId('frame-arrangement').value = state.frameArrangement || 'theme';
+    const caption = byId('frame-caption');
+    if (document.activeElement !== caption) caption.value = state.frameCaption || '';
     document.querySelectorAll('.effect-option').forEach((button) => { const active = button.dataset.effect === state.effect; button.classList.toggle('is-active', active); button.setAttribute('aria-pressed', String(active)); });
     document.querySelectorAll('.character-option').forEach((button) => { const active = button.dataset.character === state.character; button.classList.toggle('is-active', active); button.setAttribute('aria-pressed', String(active)); });
     document.querySelectorAll('.timer-option').forEach((button) => button.classList.toggle('is-active', Number(button.dataset.timer) === state.timer));
@@ -372,30 +405,26 @@
     return -1;
   }
   function positionInStrip(element, slot) {
-    const { width, height, pad, gap, slotH } = stripGeometry;
-    element.style.left = `${100 * (pad + slot % 2 * (slotH + gap)) / width}%`;
-    element.style.top = `${100 * (pad + Math.floor(slot / 2) * (slotH + gap)) / height}%`;
-    element.style.width = `${100 * slotH / width}%`;
-    element.style.height = `${100 * slotH / height}%`;
+    const { width, height } = stripGeometry;
+    const { x, y, size } = slotBox(stripGeometry, slot);
+    element.style.left = `${100 * x / width}%`;
+    element.style.top = `${100 * y / height}%`;
+    element.style.width = `${100 * size / width}%`;
+    element.style.height = `${100 * size / height}%`;
   }
-  function updateStripControls(reveal = false) {
+  function updateStripControls() {
     if (!stripGeometry || state.expired) return;
     const slot = activeSlot(), viewfinder = byId('viewfinder');
     const visible = slot >= 0 && slot < stripGeometry.rows * 2;
     byId('next-preview').previousElementSibling.textContent = visible ? 'NEXT UP' : 'STRIP READY';
     viewfinder.classList.toggle('hidden', !visible);
+    byId('strip-capture').classList.toggle('hidden', !visible);
     byId('cancel-retake').classList.toggle('hidden', retakeSlot === undefined || !visible);
     byId('cancel-retake').disabled = state.capturePending;
     if (visible) {
       positionInStrip(viewfinder, slot);
       viewfinder.style.setProperty('--live-photo-filter', activePhotoFilter()?.css || 'none');
       viewfinder.querySelector('.viewfinder-tag').textContent = `${state.photos[slot] ? 'RETAKE' : 'LIVE'} · ${slot + 1}`;
-      if (reveal && !viewfinder.closest('.hidden')) {
-        const scroller = byId('strip-scroll');
-        const bottom = viewfinder.offsetTop + viewfinder.offsetHeight + 12;
-        if (viewfinder.offsetTop < scroller.scrollTop) scroller.scrollTop = Math.max(0, viewfinder.offsetTop - 12);
-        else if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = bottom - scroller.clientHeight;
-      }
     }
     const controls = byId('strip-slots');
     const focusedSlot = controls.contains(document.activeElement) ? document.activeElement.dataset.slot : undefined;
@@ -409,7 +438,7 @@
       button.disabled = state.capturePending;
       button.addEventListener('click', () => {
         retakeSlot = index;
-        updateStripControls(true);
+        updateStripControls();
         byId('shutter').focus({ preventScroll: true });
       });
       cell.append(button); controls.append(cell);
@@ -448,7 +477,7 @@
     const deadline = performance.now() + durationMs;
     state.capturePending = true; byId('shutter').disabled = true;
     captureSlot = slot;
-    updateStripControls(true);
+    updateStripControls();
     const overlay = byId('countdown-overlay'), number = byId('countdown-number'); overlay.classList.remove('hidden');
     const countdown = () => {
       const remaining = deadline - performance.now();
@@ -459,7 +488,7 @@
         state.capturePending = false; byId('shutter').disabled = false;
         captureSlot = undefined;
         onCapture?.();
-        if (!onCapture) updateStripControls(true);
+        if (!onCapture) updateStripControls();
         return;
       }
       number.textContent = Math.max(1, Math.ceil(remaining / 1000));
@@ -530,7 +559,7 @@
         if (state.roomId === roomId && !state.expired) toast(`This photo couldn't sync: ${error.message}`);
       });
     } catch (error) {
-      updateStripControls(true);
+      updateStripControls();
       toast(`This photo didn’t quite come through: ${error.message}`);
     }
   }
@@ -548,16 +577,32 @@
     return photoImages.get(photo);
   }
 
+  function slotBox({ pad, gap, slotH, offset }, index) {
+    const column = index % 2;
+    return {
+      x: pad + column * (slotH + gap),
+      y: pad + Math.floor(index / 2) * (slotH + gap) + column * offset,
+      size: slotH,
+    };
+  }
+
   function renderPhotos() {
     renderSettings();
     const version = ++state.renderVersion, theme = state.theme, layout = state.layout, character = state.character;
     const rows = Number(layout.split('x')[1]), width = 1000, gap = 20;
     const pad = theme === 'retro' || designs[theme].motif ? 64 : 44;
-    const slotH = Math.round((width - pad * 2 - gap) / 2), footer = 115, height = pad * 2 + rows * slotH + (rows - 1) * gap + footer + 18;
+    const base = designs[theme], palette = currentPalette();
+    const design = { ...base, ...palette };
+    if (state.framePattern && state.framePattern !== 'theme') design.paper = state.framePattern === 'plain' ? undefined : state.framePattern;
+    if (state.frameTrim && state.frameTrim !== 'theme') design.trim = state.frameTrim;
+    const arrangement = state.frameArrangement && state.frameArrangement !== 'theme' ? state.frameArrangement : base.arrangement;
+    const offset = arrangement === 'collage' ? 62 : 0;
+    const slotH = Math.round((width - pad * 2 - gap) / 2), footer = 115;
+    const height = pad * 2 + rows * slotH + (rows - 1) * gap + footer + 18 + offset;
+    const geometry = { width, height, slotH, gap, pad, rows, offset };
     const temporary = document.createElement('canvas'); temporary.width = width; temporary.height = height;
-    const filter = activePhotoFilter(), palette = framePalettes[state.frameColor];
+    const filter = activePhotoFilter();
     const out = temporary.getContext('2d', { willReadFrequently: Boolean(filter) });
-    const design = { ...designs[theme], ...palette };
     const photos = state.photos.slice(0, rows * 2);
     out.fillStyle = design.background; out.fillRect(0, 0, width, height);
     if (design.paper) drawPaperPattern(out, width, height, design);
@@ -567,8 +612,12 @@
       out.fillStyle = palette?.label || '#e6d9a8'; for (let y = 37; y < height - 30; y += 38) { out.fillRect(20, y + 4, 15, 15); out.fillRect(width - 35, y + 4, 15, 15); }
     }
     for (let i = 0; i < rows * 2; i++) {
-      const x = pad + (i % 2) * (slotH + gap), y = pad + Math.floor(i / 2) * (slotH + gap);
+      const { x, y } = slotBox(geometry, i);
       out.fillStyle = '#211f1c19'; out.fillRect(x - 3, y + 3, slotH, slotH);
+      if (design.trim && design.trim !== 'plain') {
+        out.fillStyle = design.label || '#fff9ec';
+        out.fillRect(x - 7, y - 7, slotH + 14, slotH + 14);
+      }
       if (!photos[i]) {
         out.fillStyle = theme === 'classic' && !palette ? '#eee8dd' : `${design.ink}16`; out.fillRect(x, y, slotH, slotH);
         out.strokeStyle = theme === 'classic' && !palette ? '#ddd3c5' : `${design.ink}38`; out.setLineDash([9, 8]); out.lineWidth = 2; out.strokeRect(x + 8, y + 8, slotH - 16, slotH - 16); out.setLineDash([]);
@@ -582,8 +631,7 @@
       for (let i = 0; i < images.length; i++) {
         const image = images[i];
         if (!image?.naturalWidth) continue;
-        const x = pad + (i % 2) * (slotH + gap);
-        const y = pad + Math.floor(i / 2) * (slotH + gap);
+        const { x, y } = slotBox(geometry, i);
         drawCover(out, image, x, y, slotH, slotH);
         if (filter) applyPhotoFilter(out, x, y, slotH, filter);
       }
@@ -592,18 +640,45 @@
         if (!mascot.complete) await new Promise((resolve) => { mascot.addEventListener('load', resolve, { once: true }); mascot.addEventListener('error', resolve, { once: true }); });
         if (mascot.naturalWidth) for (let i = 0; i < photos.length; i++) {
           if (!photos[i]) continue;
-          const cellX = pad + (i % 2) * (slotH + gap), cellY = pad + Math.floor(i / 2) * (slotH + gap), stickerSize = Math.round(slotH * .22);
-          drawCharacter(out, mascot, cellX + slotH - stickerSize - 9, cellY + slotH - stickerSize - 9, stickerSize);
+          const { x, y } = slotBox(geometry, i), stickerSize = Math.round(slotH * .22);
+          drawCharacter(out, mascot, x + slotH - stickerSize - 9, y + slotH - stickerSize - 9, stickerSize);
         }
       }
       if (version !== state.renderVersion) return;
-      drawFrame(temporary, design, footer, pad);
-      const reveal = stripGeometry?.active !== activeSlot();
-      stripGeometry = { width, height, slotH, gap, pad, rows, active: activeSlot() };
+      for (let index = 0; index < rows * 2; index++) {
+        drawPhotoTrim(out, slotBox(geometry, index), design, index);
+      }
+      drawFrame(temporary, design, pad, state.frameCaption);
+      stripGeometry = geometry;
+      const stage = byId('strip-stage'), ratio = width / height;
+      stage.style.setProperty('--strip-fallback', `${62 * ratio}vh`);
+      stage.style.setProperty('--strip-fit', `${62 * ratio}dvh`);
+      stage.style.setProperty('--strip-cap', `${760 * ratio}px`);
       compositor.width = width; compositor.height = height; ctx.drawImage(temporary, 0, 0);
-      updateStripControls(reveal);
+      updateStripControls();
     })();
     return state.renderTask;
+  }
+
+  function drawPhotoTrim(context, { x, y, size }, design, index) {
+    if (design.trim !== 'stitch' && design.trim !== 'tape') return;
+    context.save();
+    if (design.trim === 'stitch') {
+      context.strokeStyle = design.accent;
+      context.lineWidth = 3;
+      context.setLineDash([7, 5]);
+      context.strokeRect(x - 5, y - 5, size + 10, size + 10);
+    } else {
+      context.translate(x + size * (index % 2 ? .75 : .25), y - 1);
+      context.rotate(index % 2 ? Math.PI / 18 : -Math.PI / 18);
+      context.globalAlpha = .88;
+      context.fillStyle = design.accent;
+      context.fillRect(-42, -11, 84, 22);
+      context.globalAlpha = .55;
+      context.fillStyle = design.label || '#fff1d8';
+      for (let left = -38; left < 42; left += 13) context.fillRect(left, -10, 3, 20);
+    }
+    context.restore();
   }
   function applyPhotoFilter(context, x, y, size, filter) {
     const image = context.getImageData(x, y, size, size);
@@ -628,7 +703,13 @@
     const spacing = design.paper === 'dots' ? 38 : 24;
     context.save();
     context.beginPath();
-    if (design.paper === 'dots') {
+    if (design.paper === 'stripes' || design.paper === 'gingham') {
+      const band = design.paper === 'gingham' ? 26 : 32;
+      context.globalAlpha = .19;
+      context.fillStyle = design.accent;
+      for (let x = 0; x < width; x += band * 2) context.fillRect(x, 0, band, height);
+      if (design.paper === 'gingham') for (let y = 0; y < height; y += band * 2) context.fillRect(0, y, width, band);
+    } else if (design.paper === 'dots') {
       context.fillStyle = design.accent;
       context.globalAlpha = .24;
       for (let y = 12; y < height; y += spacing) {
@@ -701,15 +782,15 @@
     context.restore();
   }
 
-  function drawFrame(canvas, design, footer, pad) {
+  function drawFrame(canvas, design, pad, caption = '') {
     const context = canvas.getContext('2d'), width = canvas.width, height = canvas.height;
     if (design.motif) drawFrameMotif(context, width, height, pad, design);
     if (design.paper) {
       context.fillStyle = design.label || (design.paper === 'dots' ? '#ffe5ed' : '#fffaf1');
-      context.fillRect(width / 2 - 213, height - 107, 426, 100);
+      context.fillRect(width / 2 - 265, height - 107, 530, 100);
       context.strokeStyle = design.accent;
       context.lineWidth = 1.5;
-      context.strokeRect(width / 2 - 213, height - 107, 426, 100);
+      context.strokeRect(width / 2 - 265, height - 107, 530, 100);
     }
     context.textAlign = 'center'; context.textBaseline = 'alphabetic'; context.fillStyle = design.ink; context.globalAlpha = .83;
     context.font = '500 15px "DM Mono", monospace'; context.fillText(design.decoration, width / 2, height - 77);
@@ -717,7 +798,7 @@
     if (design.motif === 'pixels') context.font = '600 22px "DM Mono", monospace';
     else if (design.paper || design.motif === 'lace') context.font = 'italic 25px Georgia, serif';
     else context.font = '600 19px "DM Sans", sans-serif';
-    context.fillText(design.title, width / 2, height - 43);
+    context.fillText(caption || design.title, width / 2, height - 43, 485);
     context.font = '12px "DM Mono", monospace'; context.globalAlpha = .66;
     const stamp = new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }).toUpperCase(); context.fillText(state.theme === 'retro' ? `KODAK 400 · ${stamp}` : stamp, width / 2, height - 19); context.globalAlpha = 1;
     context.fillStyle = design.accent;
@@ -739,12 +820,13 @@
       if (design.paper) drawPaperPattern(pen, 960, 1440, design);
       if (design.motif) drawFrameMotif(pen, 960, 1440, 110, design);
       for (let index = 0; index < 6; index++) {
-        const x = 115 + index % 2 * 380, y = 80 + Math.floor(index / 2) * 390;
+        const x = 115 + index % 2 * 380, y = 80 + Math.floor(index / 2) * 390 + (design.arrangement === 'collage' ? index % 2 * 62 : 0);
         pen.fillStyle = index % 2 ? '#c7ab9c' : '#c4c5a9';
         pen.fillRect(x, y, 350, 350);
         pen.fillStyle = '#fff5e1';
         pen.beginPath(); pen.arc(x + 175, y + 125, 56, 0, Math.PI * 2); pen.fill();
         pen.beginPath(); pen.ellipse(x + 175, y + 270, 105, 76, 0, 0, Math.PI * 2); pen.fill();
+        drawPhotoTrim(pen, { x, y, size: 350 }, design, index);
       }
       pen.fillStyle = design.accent;
       pen.fillRect(290, 1270, 380, 22);
@@ -821,12 +903,22 @@
   byId('mirror-toggle').addEventListener('click', (event) => { const button = event.currentTarget, active = button.getAttribute('aria-pressed') === 'true'; button.setAttribute('aria-pressed', String(!active)); button.innerHTML = `↔ <span>Mirror</span> <b>${active ? 'OFF' : 'ON'}</b>`; byId('viewfinder').classList.toggle('mirror', !active); });
   byId('retry-camera').addEventListener('click', startCamera);
   localVideo.addEventListener('playing', publishReadiness);
-  byId('cancel-retake').addEventListener('click', () => { retakeSlot = undefined; updateStripControls(true); });
+  byId('cancel-retake').addEventListener('click', () => { retakeSlot = undefined; updateStripControls(); });
   byId('shutter').addEventListener('click', beginCapture);
   document.querySelectorAll('.layout-option').forEach((button) => button.addEventListener('click', () => changeSetting('layout', button.dataset.layout)));
   document.querySelectorAll('.theme-option').forEach((button) => button.addEventListener('click', () => changeSetting('theme', button.dataset.theme)));
   byId('frame-color').addEventListener('change', (event) => changeSetting('frameColor', event.currentTarget.value));
   byId('photo-filter').addEventListener('change', (event) => changeSetting('photoFilter', event.currentTarget.value));
+  byId('custom-frame-color').addEventListener('change', (event) => {
+    changeSettings({ frameColor: 'custom', customFrameColor: readFrameOption('customFrameColor', event.currentTarget.value) });
+  });
+  for (const [id, key] of Object.entries({ 'frame-pattern': 'framePattern', 'frame-trim': 'frameTrim', 'frame-arrangement': 'frameArrangement' })) {
+    byId(id).addEventListener('change', (event) => changeSetting(key, event.currentTarget.value));
+  }
+  byId('frame-caption-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    changeSetting('frameCaption', readFrameOption('frameCaption', byId('frame-caption').value));
+  });
   document.querySelectorAll('.effect-option').forEach((button) => button.addEventListener('click', () => changeSetting('effect', button.dataset.effect)));
   document.querySelectorAll('.character-option').forEach((button) => button.addEventListener('click', () => changeSetting('character', button.dataset.character)));
   document.querySelectorAll('.timer-option').forEach((button) => button.addEventListener('click', () => changeSetting('timer', button.dataset.timer)));

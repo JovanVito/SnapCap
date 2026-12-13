@@ -23,7 +23,7 @@ function send(res, status, value) {
 }
 
 function publicRoom(room) {
-  return { id: room.id, createdAt: room.createdAt, expiresAt: room.expiresAt, layout: room.layout, theme: room.theme, frameColor: room.frameColor || 'theme', photoFilter: room.photoFilter || 'theme', effect: room.effect, character: room.character, timer: room.timer, photos: room.photos.filter(Boolean), participants: participantList(room) };
+  return { id: room.id, createdAt: room.createdAt, expiresAt: room.expiresAt, layout: room.layout, theme: room.theme, frameColor: room.frameColor || 'theme', photoFilter: room.photoFilter || 'theme', ...roomStylingPatch(room), effect: room.effect, character: room.character, timer: room.timer, photos: room.photos.filter(Boolean), participants: participantList(room) };
 }
 
 function participantList(room) {
@@ -126,7 +126,10 @@ const server = http.createServer(async (req, res) => {
             const slot = data.data?.slot;
             if (Number.isInteger(slot) && slot >= 0 && slot < 12) payload.slot = slot;
           }
-          if (data.type === 'state') payload = { ...data.data, theme: undefined, frameColor: undefined, photoFilter: undefined, ...roomStylingPatch(data.data) };
+          if (data.type === 'state') {
+            const { layout, effect, character, timer } = data.data || {};
+            payload = { layout, effect, character, timer, ...roomStylingPatch(data.data) };
+          }
           announce(room, data.type, payload, from);
         }
         if (data.type === 'state') {

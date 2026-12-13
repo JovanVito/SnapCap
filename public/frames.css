@@ -72,3 +72,22 @@
 .swatch-pocket-arcade { background: #304840; color: #bde58a; }
 .swatch-cartoon-club { background: #e4d8ff; color: #a73359; }
 .swatch-berry-picnic { background: #fff1d8; color: #be4564; }
+
+.frame-detail-controls { border: 0; margin-top: 3px; padding-top: 8px; }
+.frame-detail-controls input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 7px;
+  border: 1px solid #d7cfc2;
+  border-radius: 7px;
+  background: #fffdf9;
+  color: #40372f;
+  font: inherit;
+  font-size: 12px;
+}
+.frame-detail-controls input:focus-visible { outline: 2px solid #c4576c; outline-offset: 2px; }
+.frame-caption-form { display: flex; grid-column: 1 / -1; align-items: flex-end; gap: 8px; }
+.frame-caption-form label { flex: 1; min-width: 0; }
+.frame-caption-form button { min-height: 36px; }

@@ -25,14 +25,15 @@
         <div class="workspace">
           <section class="booth-panel"><div class="booth-topline"><span class="booth-live"><i></i> THE BOOTH IS OPEN</span><button id="mirror-toggle" class="tiny-toggle" aria-pressed="true">↔ <span>Mirror</span> <b>ON</b></button></div>
             <ul id="camera-readiness" class="camera-readiness" aria-label="Participant camera status"></ul>
-            <div id="strip-scroll" class="strip-scroll" tabindex="0" aria-label="Photo strip and live camera">
+            <div class="strip-mount" aria-label="Photo strip and live camera">
               <div id="strip-stage" class="strip-stage">
                 <canvas id="compositor" width="1000" height="2000" aria-label="Photo strip"></canvas>
                 <div id="strip-slots" class="strip-slots"></div>
-            <div id="viewfinder" class="viewfinder mirror hidden" aria-label="Live camera in the current photo slot"><div class="viewfinder-sheen"></div><video id="local-video" autoplay playsinline muted></video><div id="guest-cam" class="guest-cam"><div id="remote-grid" class="remote-grid"></div><div id="guest-placeholder" class="guest-placeholder"><span class="guest-avatar">✳</span><span>YOUR FRIEND<br>GOES HERE</span></div><span id="guest-name" class="feed-label">WAITING FOR FRIEND</span></div><div class="viewfinder-tag">SAY HELLO! <span>✦</span></div><div class="focus-corners"><i></i><i></i><i></i><i></i></div><div id="camera-error" class="camera-error hidden"><span>♡</span><strong>Camera shy?</strong><p id="camera-error-message">Camera access is off. Allow camera access in your browser to hop in.</p><button id="retry-camera" class="button button-secondary">Try camera again</button></div><div id="live-effects" class="live-effects" aria-hidden="true"></div><div class="capture-dock"><div class="timer-choice" role="group" aria-label="Countdown length"><button data-timer="3" class="timer-option is-active">3s</button><button data-timer="5" class="timer-option">5s</button></div><button id="shutter" class="shutter" aria-label="Take photo"><span></span></button><span class="shutter-caption">MAKE A LITTLE MAGIC</span></div><div id="flash" class="flash"></div><div id="countdown-overlay" class="countdown-overlay hidden"><span id="countdown-number">3</span><small>EVERYBODY LOOK CUTE</small></div></div>
+              <div id="viewfinder" class="viewfinder mirror hidden" aria-label="Live camera in the current photo slot"><div class="viewfinder-sheen"></div><video id="local-video" autoplay playsinline muted></video><div id="guest-cam" class="guest-cam"><div id="remote-grid" class="remote-grid"></div><div id="guest-placeholder" class="guest-placeholder"><span class="guest-avatar">✳</span><span>YOUR FRIEND<br>GOES HERE</span></div><span id="guest-name" class="feed-label">WAITING FOR FRIEND</span></div><div class="viewfinder-tag">SAY HELLO! <span>✦</span></div><div class="focus-corners"><i></i><i></i><i></i><i></i></div><div id="camera-error" class="camera-error hidden"><span>♡</span><strong>Camera shy?</strong><p id="camera-error-message">Camera access is off. Allow camera access in your browser to hop in.</p><button id="retry-camera" class="button button-secondary">Try camera again</button></div><div id="live-effects" class="live-effects" aria-hidden="true"></div><div id="flash" class="flash"></div><div id="countdown-overlay" class="countdown-overlay hidden"><span id="countdown-number">3</span><small>EVERYBODY LOOK CUTE</small></div></div>
               </div>
             </div>
             <div class="strip-actions">
+              <div id="strip-capture" class="strip-capture"><div class="timer-choice" role="group" aria-label="Countdown length"><button data-timer="3" class="timer-option is-active">3s</button><button data-timer="5" class="timer-option">5s</button></div><button id="shutter" class="shutter" aria-label="Take photo"><span></span></button></div>
               <button id="cancel-retake" class="text-action hidden" type="button">Cancel retake</button>
               <button id="preview-download" class="text-action" type="button" disabled>Save or share ↗</button>
             </div>
@@ -40,17 +41,19 @@
             <div class="camera-note"><span>✿</span><span>Live video is shared with friends in this room.</span></div>
           </section>
           <aside class="edit-panel"><div class="panel-card layout-card"><div class="panel-heading"><div><span class="section-kicker">01 / THE SHAPE</span><h2>Pick your strip</h2></div><span class="heading-doodle">⌑</span></div><div id="layout-options" class="layout-options"><button class="layout-option" data-layout="2x2"><span class="layout-glyph grid-2x2"><i></i><i></i><i></i><i></i></span><strong>2 × 2</strong><small>four little moments</small></button><button class="layout-option is-active" data-layout="2x4"><span class="layout-glyph grid-2x4"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><strong>2 × 4</strong><small>the classic strip</small></button><button class="layout-option" data-layout="2x6"><span class="layout-glyph grid-2x6"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><strong>2 × 6</strong><small>let's go all in</small></button></div></div>
-            <div class="panel-card theme-card"><div class="panel-heading"><div><span class="section-kicker">02 / THE VIBE</span><h2>Choose a frame</h2></div><span class="theme-count">11 <span>FRAMES</span></span></div><div id="theme-options" class="theme-options"><button class="theme-option is-active" data-theme="classic"><span class="theme-swatch swatch-classic">✳</span><span><strong>The Classic</strong><small>CLEAN & EASY</small></span><i></i></button><button class="theme-option" data-theme="christmas"><span class="theme-swatch swatch-christmas">❋</span><span><strong>Cozy Christmas</strong><small>A LITTLE EXTRA MERRY</small></span><i></i></button><button class="theme-option" data-theme="valentine"><span class="theme-swatch swatch-valentine">♥</span><span><strong>Love Notes</strong><small>MADE WITH A LITTLE LOVE</small></span><i></i></button><button class="theme-option" data-theme="halloween"><span class="theme-swatch swatch-halloween">☾</span><span><strong>Spooky Season</strong><small>CUTE WITH A KICK</small></span><i></i></button><button class="theme-option" data-theme="retro"><span class="theme-swatch swatch-retro">▥</span><span><strong>On Film</strong><small>THE GOOD OLD DAYS</small></span><i></i></button>
+            <div class="panel-card theme-card"><div class="panel-heading"><div><span class="section-kicker">02 / THE VIBE</span><h2>Choose a frame</h2></div><span class="theme-count">13 <span>FRAMES</span></span></div><div id="theme-options" class="theme-options"><button class="theme-option is-active" data-theme="classic"><span class="theme-swatch swatch-classic">✳</span><span><strong>The Classic</strong><small>CLEAN & EASY</small></span><i></i></button><button class="theme-option" data-theme="christmas"><span class="theme-swatch swatch-christmas">❋</span><span><strong>Cozy Christmas</strong><small>A LITTLE EXTRA MERRY</small></span><i></i></button><button class="theme-option" data-theme="valentine"><span class="theme-swatch swatch-valentine">♥</span><span><strong>Love Notes</strong><small>MADE WITH A LITTLE LOVE</small></span><i></i></button><button class="theme-option" data-theme="halloween"><span class="theme-swatch swatch-halloween">☾</span><span><strong>Spooky Season</strong><small>CUTE WITH A KICK</small></span><i></i></button><button class="theme-option" data-theme="retro"><span class="theme-swatch swatch-retro">▥</span><span><strong>On Film</strong><small>THE GOOD OLD DAYS</small></span><i></i></button>
               <button class="theme-option" data-theme="pink-dots"><span class="theme-swatch swatch-pink-dots" aria-hidden="true">✦</span><span><strong>Pink Dots</strong><small>SOFT MONOCHROME</small></span><i></i></button>
               <button class="theme-option" data-theme="paper-notes"><span class="theme-swatch swatch-paper-notes" aria-hidden="true">✎</span><span><strong>Paper Notes</strong><small>WARM JOURNAL</small></span><i></i></button>
             </div>
             <details class="frame-collection" open>
-              <summary>More themes <span>4 frames</span></summary>
+              <summary>More themes <span>6 frames</span></summary>
               <div class="theme-options frame-collection-options">
                 <button class="theme-option" data-theme="midnight-lace"><span class="theme-swatch swatch-midnight-lace" aria-hidden="true">✦</span><span><strong>Midnight Lace</strong><small>LACE &amp; STARS</small></span><i></i></button>
                 <button class="theme-option" data-theme="pocket-arcade"><span class="theme-swatch swatch-pocket-arcade" aria-hidden="true">▣</span><span><strong>Pocket Arcade</strong><small>RETRO PIXELS</small></span><i></i></button>
                 <button class="theme-option" data-theme="cartoon-club"><span class="theme-swatch swatch-cartoon-club" aria-hidden="true">✷</span><span><strong>Cartoon Club</strong><small>COMIC DOODLES</small></span><i></i></button>
                 <button class="theme-option" data-theme="berry-picnic"><span class="theme-swatch swatch-berry-picnic" aria-hidden="true">♥</span><span><strong>Berry Picnic</strong><small>BERRY PATTERN</small></span><i></i></button>
+                <button class="theme-option" data-theme="scrapbook-party"><span class="theme-swatch" aria-hidden="true">✂</span><span><strong>Scrapbook Party</strong><small>TAPED COLLAGE</small></span><i></i></button>
+                <button class="theme-option" data-theme="ribbon-diary"><span class="theme-swatch" aria-hidden="true">♡</span><span><strong>Ribbon Diary</strong><small>SOFT PAPER</small></span><i></i></button>
               </div>
             </details>
             <div class="frame-customization">
@@ -63,6 +66,7 @@
                   <option value="sage">Sage green</option>
                   <option value="lilac">Lilac</option>
                   <option value="ink">Matte black</option>
+                  <option value="custom">Custom color</option>
                 </select>
               </label>
               <label for="photo-filter">Photo filter
@@ -75,7 +79,41 @@
                   <option value="faded">Soft fade</option>
                 </select>
               </label>
-            </div></div>
+            </div>
+            <details class="frame-collection frame-custom-editor">
+              <summary>Customize frame</summary>
+              <div class="frame-customization frame-detail-controls">
+                <label for="custom-frame-color">Custom color
+                  <input id="custom-frame-color" type="color" value="#eab1bd">
+                </label>
+                <label for="frame-pattern">Paper pattern
+                  <select id="frame-pattern">
+                    <option value="theme">Frame default</option><option value="plain">Plain</option>
+                    <option value="dots">Polka dots</option><option value="grid">Graph paper</option>
+                    <option value="gingham">Gingham</option><option value="stripes">Stripes</option>
+                  </select>
+                </label>
+                <label for="frame-trim">Photo edges
+                  <select id="frame-trim">
+                    <option value="theme">Frame default</option><option value="plain">Plain</option>
+                    <option value="mat">Paper border</option><option value="tape">Washi tape</option>
+                    <option value="stitch">Stitched border</option>
+                  </select>
+                </label>
+                <label for="frame-arrangement">Photo arrangement
+                  <select id="frame-arrangement">
+                    <option value="theme">Frame default</option><option value="grid">Aligned grid</option>
+                    <option value="collage">Offset collage</option>
+                  </select>
+                </label>
+                <form id="frame-caption-form" class="frame-caption-form">
+                  <label for="frame-caption">Strip caption
+                    <input id="frame-caption" type="text" maxlength="42" placeholder="Frame default" autocomplete="off">
+                  </label>
+                  <button class="text-action" type="submit">Apply</button>
+                </form>
+              </div>
+            </details></div>
             <div class="panel-card effects-card"><div class="effect-heading"><div><span class="section-kicker">03 / A LITTLE EXTRA</span><h2>Animated effects</h2></div><span class="effect-live"><i></i> LIVE</span></div><div id="effect-options" class="effect-options"><button class="effect-option is-active" data-effect="none" aria-pressed="true"><span>○</span><small>None</small></button><button class="effect-option" data-effect="sparkles" aria-pressed="false"><span>✧</span><small>Sparkles</small></button><button class="effect-option" data-effect="hearts" aria-pressed="false"><span>♡</span><small>Hearts</small></button><button class="effect-option" data-effect="snow" aria-pressed="false"><span>❄</span><small>Snow</small></button><button class="effect-option" data-effect="confetti" aria-pressed="false"><span>✦</span><small>Confetti</small></button></div></div>
             <div class="panel-card character-card"><div class="effect-heading"><div><span class="section-kicker">04 / YOUR SIDEKICK</span><h2>Pick a little pal</h2></div><span class="character-note">ON EVERY SNAP</span></div><div class="character-options"><button class="character-option is-active" data-character="none" aria-pressed="true"><span class="no-character">×</span><small>None</small></button><button class="character-option" data-character="classic" aria-label="Choose the classic camera character" aria-pressed="false"><img src="/assets/characters/classic.svg" alt=""><small>Clicky</small></button><button class="character-option" data-character="christmas" aria-label="Choose the Christmas snow character" aria-pressed="false"><img src="/assets/characters/christmas.svg" alt=""><small>Snowbie</small></button><button class="character-option" data-character="valentine" aria-label="Choose the Valentine heart character" aria-pressed="false"><img src="/assets/characters/valentine.svg" alt=""><small>Lovey</small></button><button class="character-option" data-character="halloween" aria-label="Choose the Halloween pumpkin character" aria-pressed="false"><img src="/assets/characters/halloween.svg" alt=""><small>Gourd</small></button><button class="character-option" data-character="retro" aria-label="Choose the retro film character" aria-pressed="false"><img src="/assets/characters/retro.svg" alt=""><small>Reely</small></button></div></div>
             <div class="invite-card"><div class="invite-icon">↗</div><div class="invite-copy"><strong>Good times are better together.</strong><span>Bring a friend into the booth</span></div><button id="copy-invite" class="button button-invite">Copy invite link</button></div>
