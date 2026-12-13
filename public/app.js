@@ -586,6 +586,20 @@
     };
   }
 
+  function fitLiveStrip() {
+    if (!stripGeometry) return;
+    const stage = byId('strip-stage');
+    const mount = stage.parentElement;
+    if (!mount.getClientRects().length) return;
+    const top = mount.getBoundingClientRect().top + window.scrollY;
+    const viewport = window.visualViewport?.height || window.innerHeight;
+    const controls = byId('strip-capture').closest('.strip-actions');
+    const remainingHeight = viewport - top - controls.offsetHeight - 10;
+    const height = Math.max(140, Math.min(760, remainingHeight));
+    const ratio = stripGeometry.width / stripGeometry.height;
+    stage.style.setProperty('--strip-cap', `${height * ratio}px`);
+  }
+
   function renderPhotos() {
     renderSettings();
     const version = ++state.renderVersion, theme = state.theme, layout = state.layout, character = state.character;
@@ -656,6 +670,7 @@
       stage.style.setProperty('--strip-cap', `${760 * ratio}px`);
       compositor.width = width; compositor.height = height; ctx.drawImage(temporary, 0, 0);
       updateStripControls();
+      fitLiveStrip();
     })();
     return state.renderTask;
   }
@@ -931,6 +946,12 @@
   window.addEventListener('pagehide', () => { if (state.roomId && !state.expired) fetch(`${roomPath()}/events`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ peerId: state.peerId, type: 'leave', data: {} }) }); });
   window.addEventListener('popstate', () => { if (!location.pathname.startsWith('/room/')) showExpired(); });
 
+  const stripFitObserver = new ResizeObserver(fitLiveStrip);
+  for (const element of document.querySelectorAll('.topbar, .studio-heading, .booth-topline, .strip-actions, #camera-readiness')) {
+    stripFitObserver.observe(element);
+  }
+  window.addEventListener('resize', fitLiveStrip);
+  window.visualViewport?.addEventListener('resize', fitLiveStrip);
   renderThemeThumbnails(); renderPhotos(); renderEffect();
   if (hasRoom) enterRoom(preferredRoomId).catch(() => showExpired());
 })();
